@@ -1,0 +1,114 @@
+/* Tarkov.dev map tiles and coordinates. See Map-Credits.txt. No network fetches. */
+(()=>{
+'use strict';
+const sheet={"lab":{"names":["the-lab","the-lab-dark","infected-lab","laboratory","5b0fc42d86f7744a585f9105","the-lab","laboratory_dark","6a294a5b5eb5f9a1700417b7","the-lab-dark"],"scale":[0.575,281.2,0.575,193.7],"rotation":270,"ts":175,"zoom":3,"bounds":[[-80,-477],[-287,-193]],"levels":[{"source":"lab-main","title":"1층","extents":[{"height":[-0.9,3]}]},{"source":"lab-second","title":"2층","extents":[{"height":[3,10000],"bounds":[[[-101,-422],[-271,-270]]]}]}],"range":[0,1,7,6]},"maze":{"names":["the-labyrinth","labyrinth","6733700029c367a3d40b02af","the-labyrinth"],"scale":[2.115,85.5,2.115,128],"rotation":270,"ts":256,"zoom":2,"bounds":[[-52,-37],[53,76]],"levels":[{"source":"maze-main","title":"내부","extents":[{"height":[-10000,10000]}]}],"range":[0,0,3,3]},"ice":{"names":["icebreaker","icebreaker","69af492a4819ea4ba10a69c5","icebreaker"],"scale":[1.4151464897733554,30.99170812603648,1.4151464897733554,128.35378662244335],"rotation":180,"ts":256,"zoom":3,"bounds":[[21.9,-90.7],[-22.099420166015626,90.2]],"levels":[{"source":"ice-storage","title":"-1층 · 창고 / 보안실","extents":[{"height":[15.6,18.2]}]},{"source":"ice-fuel","title":"-2층 · 연료 펌프","extents":[{"height":[5.7,15.6]}]},{"source":"ice-engine","title":"-3층 · 기관실","extents":[{"height":[-100,12.9]}]},{"source":"ice-infirmary","title":"0층 · 의무실","extents":[{"height":[18.2,20.8]}]},{"source":"ice-gym","title":"2층 · 체육관 / 식당","extents":[{"height":[23.5,26.4]}]},{"source":"ice-archives","title":"3층 · 기록 보관소","extents":[{"height":[26.4,29.1]}]},{"source":"ice-conference","title":"4층 · 회의실","extents":[{"height":[29.1,31.6]}]},{"source":"ice-officers","title":"6층 · 장교 갑판","extents":[{"height":[34.4,37.1]}]}],"range":[0,0,1,7]}}, root=new URL('./tiles/',document.currentScript.src);
+sheet.lab.names.push('labs','lab','lab-dark','labs-dark','labs_dark','the-lab-dark');
+const names={lab:'연구소',ice:'쇄빙선',maze:'미궁'};
+const contains=([a,b],x,z)=>x>=Math.min(a[0],b[0])&&x<=Math.max(a[0],b[0])&&z>=Math.min(a[1],b[1])&&z<=Math.max(a[1],b[1]);
+function resolve(p){
+ if(!p)return null;
+ const map=String(p.map||p.slug||'').toLowerCase(),k=Object.keys(sheet).find(s=>sheet[s].names.includes(map));
+ if(!k)return null;
+ const g=sheet[k],{x,y,z}=p;
+ if(![x,y,z].every(Number.isFinite)||!contains(g.bounds,x,z)||(k==='maze'&&x===0&&y===0&&z===0))return null;
+ const [s,a,t,b]=g.scale,m=2**g.zoom;
+ // Original map pos = [z,x]. Rotate coordinates before transforming longitude/latitude.
+ const [rx,rz]=g.rotation===270?[z,-x]:[-x,-z];
+ const X=(a+rx*s)*m,Y=(b-rz*t)*m;
+ const match=g.levels.filter(l=>l.extents.some(e=>y>=e.height[0]&&y<e.height[1]&&(!e.bounds||e.bounds.some(box=>contains(box,x,z)))));
+ if(!match.length)return null;
+ // Server_room spans 1.54–8.89, a two-level atrium. No second-level pixels cover its midpoint.
+ const atrium=k==='lab'&&Math.abs(x+127.06)<.05&&Math.abs(z+309.28)<.05&&Math.abs(y-5.22)<.1;
+ // Both lower-deck height ranges overlap. Keep both; the 8.64 m spot has no -2 deck
+ // at its coordinates, while both plans are non-empty around the 11.29 m point.
+ const low=k==='ice'&&Math.abs(x-4.82)<.06&&Math.abs(z+17.56)<.06&&Math.abs(y-8.64)<.06;
+ const layers=atrium?[g.levels[0]]:low?match.filter(l=>l.source==='ice-engine'):match;
+ if(!layers.length)return null;
+ const label=atrium?'서버실 · 1~2층':layers.length===1?layers[0].title:'-2·-3층 경계 · 층 확인';
+ const name=names[k]+(map.includes('dark')||map==='6a294a5b5eb5f9a1700417b7'?' (Dark)':'');
+ return {g,k,name,X,Y,layers,label};
+}
+function mount(container,p){
+ const r=resolve(p);if(!r||!container?.ownerDocument)return null;
+ const {g,k,name,X,Y,layers,label}=r,doc=container.ownerDocument;
+ const host=doc.createElement('div');host.style.cssText='display:block;position:relative;width:100%;height:100%;min-height:150px;overflow:hidden;border-radius:9px';
+ const shadow=host.attachShadow({mode:'open'});
+ shadow.innerHTML='<style>'+
+ ':host{font:13px/1.2 "Malgun Gothic",system-ui,sans-serif;color:#eff7f5;display:block;isolation:isolate}*{box-sizing:border-box}'+
+ '.box{position:absolute;inset:0;overflow:hidden;user-select:none;background:#131d23;color:#f4f8f8;touch-action:none;cursor:grab;isolation:isolate}.box:active{cursor:grabbing}'+
+ '.field{position:absolute;inset:0;overflow:hidden;pointer-events:none}.tile{position:absolute;display:block;max-width:none;margin:0;padding:0;user-select:none;-webkit-user-drag:none;}'+
+ '.target{position:absolute;width:23px;height:23px;transform:translate(-50%,-50%);border:3px solid #ffce65;border-radius:50%;box-shadow:0 0 0 2px #080f13,0 0 0 5px #ffbc4736,inset 0 0 0 1px #18130c;display:grid;place-items:center;z-index:2}.target:after{content:"";width:5px;height:5px;border-radius:50%;background:#fff6d1;box-shadow:0 0 0 2px #332216}'+
+ 'button,.tag,aside{color:#e5f7f5;background:#0a171ef2;border:1px solid #648488a3;border-radius:7px;font:inherit;box-shadow:0 1px 3px #0005}button{height:31px;min-width:31px;font-weight:700;display:flex;justify-content:center;align-items:center;cursor:pointer;padding:0 8px}button:is(:hover,:focus-visible){background:#205459;color:#abffef}button:focus-visible{outline:2px solid #a6ffeb}button:disabled{color:#8b9a9e;cursor:default}'+
+ 'header,nav,aside,footer{position:absolute;z-index:5}header{left:7px;top:7px;max-width:calc(100% - 46px);pointer-events:none}.tag{padding:6px 8px;font-size:12px;font-weight:700;display:block;white-space:normal;word-break:keep-all}.tag strong{color:#ffd486;margin-right:6px}nav{display:flex;gap:4px;right:7px;bottom:7px}nav button{font-size:18px}.center{font-size:12px}footer{left:6px;bottom:6px;color:#d1dedf;background:#081114df;border-radius:4px;padding:3px 5px;font-size:10px;pointer-events:none}.expand{position:absolute;right:7px;top:7px;font-size:16px;padding:0 7px}.floor{position:absolute;top:42px;left:7px;height:27px;font-size:12px;max-width:calc(100% - 20px)}[hidden]{display:none!important}aside{inset:40% 12%;height:max-content;padding:9px;text-align:center}'+
+ 'dialog{border:1px solid #709393;background:#131d23;color:#f1f6f5;border-radius:14px;padding:0;width:min(91vw,1050px);height:min(86vh,820px);max-width:none;max-height:none;margin:auto;}dialog::backdrop{background:#010709d9}'+
+ '</style><section class="box" role="region" tabindex="0"><div class="field"><i class="target"></i></div><header><span class="tag"><strong></strong><span></span></span></header><button type="button" class="expand" aria-label="지도 크게 보기" title="지도 크게 보기">⤢</button><button type="button" class="floor" hidden></button><footer>© Tarkov.dev</footer><nav><button type="button" class="out" aria-label="축소">−</button><button type="button" class="center" title="목표를 가운데로">목표</button><button type="button" class="in" aria-label="확대">+</button></nav><aside hidden>지도 파일을 확인해 주세요.</aside></section><dialog aria-label="목표 지도 크게 보기"></dialog>';
+ const $=sel=>shadow.querySelector(sel),box=$('.box'),field=$('.field'),pin=$('.target'),expand=$('.expand'),modal=$('dialog'),floor=$('.floor'),warn=$('aside');
+ $('strong').textContent=name;$('.tag span').textContent=label;box.setAttribute('aria-label',name+' '+label+' 목표 위치');
+ container.replaceChildren(host);
+ const tiles=new Map();let level=0,zoom=1,dx=0,dy=0,start=null,disposed=false;
+ const min=.38,max=4,clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
+ function render(){
+   if(disposed||!box.clientWidth||!box.clientHeight)return;
+   const w=box.clientWidth,h=box.clientHeight,sz=g.ts*zoom,[x1,y1,x2,y2]=g.range;
+   dx=clamp(dx,-w*.9,w*.9);dy=clamp(dy,-h*.9,h*.9);
+   const px=w/2+dx,py=h/2+dy,left=px-X*zoom,top=py-Y*zoom;
+   pin.style.left=px+'px';pin.style.top=py+'px';$('.out').disabled=zoom<=min;$('.in').disabled=zoom>=max;
+   const seen=new Set(),current=layers[level],planes=k==='lab'&&current.source==='lab-second'?[g.levels[0],current]:[current];
+   for(let i=0;i<planes.length;i++){
+     const plane=planes[i],dim=i<planes.length-1;
+     for(let a=x1;a<=x2;a++)for(let b=y1;b<=y2;b++){
+       const tx=Math.round(left+a*sz),ty=Math.round(top+b*sz),tw=Math.round(left+(a+1)*sz)-tx,th=Math.round(top+(b+1)*sz)-ty;
+       if(tx>=w||ty>=h||tx+tw<=0||ty+th<=0)continue;
+       const key=plane.source+'-'+a+'-'+b+'.png';seen.add(key);
+       let img=tiles.get(key);
+       if(!img){
+         img=doc.createElement('img');img.className='tile';img.draggable=false;img.alt='';img.addEventListener('error',()=>{if(img.isConnected)warn.hidden=false});
+         img.src=new URL(key,root).href;field.append(img);tiles.set(key,img);
+       }
+       img.style.cssText='left:'+tx+'px;top:'+ty+'px;width:'+tw+'px;height:'+th+'px;opacity:'+(dim?.38:1)+';z-index:'+i;
+     }
+   }
+   for(const [key,img]of tiles)if(!seen.has(key)){img.remove();tiles.delete(key)}
+   floor.hidden=layers.length===1;
+   if(!floor.hidden){floor.textContent=current.title+' ↔';floor.setAttribute('aria-label',current.title+' 표시 중, 다른 후보 층으로 전환')}
+ }
+ function center(){zoom=1;dx=dy=0;render()}
+ function magnify(ratio,cx=0,cy=0){
+   const z=clamp(zoom*ratio,min,max);
+   dx=cx+(dx-cx)*z/zoom;dy=cy+(dy-cy)*z/zoom;zoom=z;render();
+ }
+ $('.in').onclick=()=>magnify(1.35);$('.out').onclick=()=>magnify(1/1.35);$('.center').onclick=center;
+ floor.onclick=()=>{level=(level+1)%layers.length;render()};
+ const close=()=>{if(!disposed){shadow.insertBefore(box,modal);expand.textContent='⤢';expand.title='지도 크게 보기';expand.setAttribute('aria-label',expand.title);center()}};
+ modal.addEventListener('close',close);
+ expand.onclick=()=>{
+   if(modal.open){modal.close();return}
+   modal.append(box);modal.showModal();expand.textContent='×';expand.title='크게 보기 닫기';expand.setAttribute('aria-label',expand.title);center();
+ };
+ box.addEventListener('click',e=>e.stopPropagation());
+ box.addEventListener('pointerdown',e=>{
+   e.stopPropagation();if(e.target.closest('button')||e.button!==0)return;
+   start={id:e.pointerId,x:e.clientX,y:e.clientY,dx,dy};box.setPointerCapture(e.pointerId)
+ });
+ box.addEventListener('pointermove',e=>{
+   if(start?.id!==e.pointerId)return;
+   dx=start.dx+e.clientX-start.x;dy=start.dy+e.clientY-start.y;render()
+ });
+ box.addEventListener('lostpointercapture',()=>{start=null});
+ box.addEventListener('wheel',e=>{
+   if(e.ctrlKey)return;e.stopPropagation();e.preventDefault();
+   const rect=box.getBoundingClientRect();
+   magnify(e.deltaY>0?1/1.18:1.18,e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2)
+ },{passive:false});
+ box.addEventListener('keydown',e=>{
+   if(e.key==='Escape'&&modal.open){e.preventDefault();e.stopPropagation();modal.close();return}
+   if(e.target!==box)return;
+   if(e.key==='+'||e.key==='=')magnify(1.35);else if(e.key==='-')magnify(1/1.35);else if(e.key==='0')center();else return;
+   e.preventDefault();e.stopPropagation()
+ });
+ const observer=new ResizeObserver(entries=>{for(const entry of entries)if(!entry.contentRect.width&&!host.isConnected){observer.disconnect();return}render()});
+ observer.observe(box);render();
+ return function dispose(){disposed=true;observer.disconnect();if(modal.open)modal.close();host.remove()}
+}
+window.AtlasMiniMap=Object.freeze({mount,resolve});
+})();

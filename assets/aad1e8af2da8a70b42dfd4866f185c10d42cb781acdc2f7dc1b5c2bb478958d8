@@ -1,0 +1,231 @@
+'use strict'
+// All data, mini-map layers, and thumbnails belong to the same signed content snapshot.
+const pocketKit=(()=>{
+ const {refs:questGearRefs,resources:questResources,tasks,items}=window.MobileQuestData
+ const mapIds=new Map(ref.maps.map(m=>[m.id,m.name]))
+ const shortMap=slug=>ref.maps.find(m=>m.slug===slug)?.name||slug
+ const regionOf=slug=>slug.replace(/^ground-zero-.+/,'ground-zero').replace('night-factory','factory')
+ const places=o=>o.maps||[]
+ const local=o=>!places(o).length||places(o).includes(region.id)
+  const labels={key:'열쇠',mark:'표식',plantItem:'설치',useItem:'사용',buildWeapon:'개조',part:'부품',wear:'착용',weapon:'무기',mods:'장착',plantQuestItem:'설치',findQuestItem:'현장 획득',findItem:'수집',giveQuestItem:'제출',giveItem:'제출'}
+ const order=Object.keys(labels)
+ const rank=r=>order.indexOf(r.kind)+(r.opt?20:0)
+ function rows(t,onMap=false,oid=''){
+
+  const result=[],dedup=new Map()
+  for(const o of t.obj){
+   if(oid?o.id!==oid:onMap&&!local(o))continue
+   const ref=questGearRefs[o.id]||{}
+   function add(kind,groups,count=1,questName=''){
+    if(!groups?.length||!groups[0]?.length)return
+    const consumable=['mark','plantItem','useItem'].includes(kind)
+    const zone=consumable?places(o):[]
+    const key=[kind,...groups.map(g=>g.join(',')),zone.join(','),!!o.opt].join('|')
+    const prev=dedup.get(key)
+    if(prev){
+     if(consumable)prev.count+=count
+     prev.fir||=o.f
+     return
+    }
+    const row={kind,groups,count,opt:o.opt,qid:t.id,oid:o.id,questName:questName?(questResources.qNames[ref.quest]||questName):'',zone,fir:kind===o.type&&o.f}
+    dedup.set(key,row);result.push(row)
+   }
+   for(const options of ref.keys||[])add('key',options.map(id=>[id]))
+   if(ref.quest)add(o.type,[[ref.quest]],o.c,o.quest)
+   else if(o.type==='buildWeapon'){
+    for(const id of o.ids)add(id===o.baseItem?'buildWeapon':'part',[[id]])
+   }else if(labels[o.type]&&o.ids.length)add(o.type,o.ids.map(id=>[id]),o.c)
+   if(ref.weapon?.length)add('weapon',ref.weapon.map(id=>[id]))
+   add('wear',ref.wear);add('mods',ref.mods)
+  }
+  // Finding and handing in the same items counts once. After the find is checked, show the hand-in.
+  const arranged=result.sort((a,b)=>rank(a)-rank(b))
+  const found=new Map(),keys=new Set()
+  return arranged.filter(r=>{
+   const id=r.groups[0][0],key=JSON.stringify(r.groups)+'|'+!!r.opt
+   if(r.kind==='key'&&r.groups.length===1){
+    if(keys.has(id))return false
+    keys.add(id)
+   }
+   if(r.kind.startsWith('find')){
+    if(r.opt&&r.groups.length===1&&keys.has(id))return false
+    found.set(key,r)
+   }
+   if(r.kind.startsWith('give')&&found.has(key)&&found.get(key).count===r.count){
+    found.get(key).fir||=r.fir
+    return false
+   }
+   return true
+  })
+ }
+ function obtain(id,r){
+  const data=questResources.guide[id],out=[]
+  const add=(title,note='',url='')=>out.push({title,note,url})
+  if(!data){
+   const desc=questResources.qOnly[id]
+   const what=r.kind==='findQuestItem'?'전용 물품 · 위치 보기':r.kind==='plantQuestItem'?'임무 물품 · 설치 지점':'임무 전용 · 상인에게 제출'
+   add(what,desc&&desc!==r.questName?desc:'')
+   return out
+  }
+  const usable=k=>!k||!questResources.refs[k]?.includes(r.qid)
+  const issued=data.issued?.find(a=>a[0]===r.qid)
+  if(issued&&!r.fir)add('임무 수락 시 지급 ×'+issued[1],'지급분을 먼저 확인하세요.')
+  if(data.tip)add(data.tip.text,'',data.tip.url)
+  if(!r.fir){
+   for(const k of ['buy','barters'])for(const p of data[k]||[])if(usable(p.unlock))out.push(p)
+  }
+  for(const p of data.crafts||[])if(usable(p.unlock))out.push(p)
+  for(const [qid,title,n] of data.rewards||[])if(usable(qid))add('「'+title+'」 완료 보상 ×'+n)
+  if(data.places?.length)add('수색 후보 · '+[...new Set(data.places.map(shortMap))].join(' / '),'무작위 전리품으로 나올 수 있는 지역입니다.')
+  if(!r.fir&&data.flea)add('플리마켓'+(data.flea===true?'':' · 물품 Lv.'+data.flea),'거래 이력이 있는 물품입니다. 현재 매물을 확인하세요.')
+  if(!out.length)add(r.fir?'레이드에서 직접 획득 · 생존 탈출':'획득처 미확인',r.fir?'FIR 표시를 확인하세요. 구매품은 제외됩니다.':'확인된 지급·판매·제작·수색 정보가 없습니다.','https://tarkov.dev/item/'+encodeURIComponent(id))
+  return out
+ }
+const storeys={
+ '63a7d8f404d3dc28a52a2104':4,'639135bbc115f907b14700a7':4,'63a7da6f5199ab1f7d4a774a':4,
+ '63a7d315f32fa1316250c3d2':4,'639c39807c1532d85b0162a9':4,'63a7d767f32fa1316250c3da':3,
+ '675c04b3fc6b273a36ed294a':2,'63a7dbefee7b4d0d5507baf8':1,'63a7d2acee7b4d0d5507baf2':3,
+ '63a39e1d234195315d4020bd':4,'63a39f6e64283b5e9c56b289':3,'6761a6f90575f25e020816a4':2
+}
+function correctLayer(id,p){
+ if(['5ac7a83b86f774665012340b','5ac5e0fa86f77431c305d243','6a61fc7472fae1c698d421eb'].includes(id))return {...p,floor:'서관 옥상'}
+ const n=storeys[id]
+ if(!n)return p
+ const suffix=['','','Second_Floor','Third_Floor','Fourth_Floor'][n]
+ return {...p,floor:n+'층',file:suffix?regionOf(p.slug)+'-'+suffix:undefined}
+}
+
+ const packs={"5448ff904bdc2d6f028b456e":0,"544909bb4bdc2d6f028b4577":0,"54491bb74bdc2d09088b4567":0,"54491c4f4bdc2db1078b4568":0,"544fb37f4bdc2dee738b4567":0,"544fb3f34bdc2d03748b456a":0,"544fb62a4bdc2dfb738b4568":0,"544fb6cc4bdc2d34748b456e":0,"557ff21e4bdc2d89578b4586":0,"55801eed4bdc2d89578b4588":0,"5580223e4bdc2d1c128b457f":0,"558022b54bdc2dac148b458d":0,"560d657b4bdc2da74d8b4572":0,"5645bc214bdc2d363b8b4571":0,"5648a7494bdc2d9d488b4583":0,"5649a2464bdc2d91118b45a8":0,"5649ab884bdc2ded0b8b457f":0,"5649ae4a4bdc2d1b2b8b4588":0,"5649af884bdc2d1b2b8b4589":0,"5656eb674bdc2d35148b457c":0,"5673de654bdc2d180f8b456d":0,"56742c284bdc2d98058b456d":0,"56d59856d2720bd8418b456a":0,"56dee2bdd2720bc8328b4567":0,"56e0598dd2720bb5668b45a6":0,"571a12c42459771f627b58a0":0,"572b7adb24597762ae139821":0,"572b7f1624597762ae139822":0,"5734773724597737fd047c14":0,"5734781f24597737e04bf32a":0,"57347b8b24597737dd42e192":0,"57347c2e24597744902c94a1":0,"57347c93245977448d35f6e3":0,"57347d5f245977448b40fa81":0,"57347d692459774491567cf1":0,"57347d8724597744596b4e76":0,"57347d90245977448f7b7f65":0,"57347d9c245977448b40fa85":0,"57347da92459774491567cf5":0,"574d967124597745970e7c94":0,"57505f6224597709a92585a9":0,"575062b524597720a31c09a1":0,"57513f07245977207e26a311":0,"57513f9324597720a7128161":0,"57513fcc24597720a31c09a6":0,"5751435d24597720a27126d1":0,"575146b724597720a27126d5":0,"5751496424597720a27126da":0,"5751a89d24597722aa0e8db0":0,"5755383e24597772cb798966":0,"576165642459773c7a400233":0,"576a581d2459771e7b1bc4f1":0,"577d141e24597739c5255e01":0,"577e1c9d2459773cd707c525":0,"57838ad32459774a17445cd2":0,"57c44b372459772d2b39b8ce":0,"57c5ac0824597754771e88a9":0,"57cd379a24597778e7682ecf":0,"57cff947245977638e6f2a19":0,"57cffb66245977632f391a99":0,"57d14d2524597714373db789":0,"57dbb57e2459774673234890":0,"57dc2fa62459775949412633":0,"57e26ea924597715ca604a09":0,"57f3c6bd24597738e730fa2f":0,"57f4c844245977379d5c14d1":0,"57fd23e32459772d0805bcf1":0,"57ffa9f4245977728561e844":0,"583990e32459771419544dd2":0,"5839a40f24597726f856b511":0,"587e02ff24597743df3deaeb":0,"588226ef24597767af46e39c":0,"5888961624597754281f93f3":0,"58889c7324597754281f9439":0,"58948c8e86f77409493f7266":0,"58d399e486f77442e0016fe7":0,"58d39b0386f77443380bf13c":0,"590a373286f774287540368b":0,"590a386e86f77429692b27ab":0,"590c2b4386f77425357b6123":0,"590c2c9c86f774245b1f03f2":0,"590c2d8786f774245b1f03f3":0,"590c311186f77424d1667482":0,"590c5bbd86f774785762df04":0,"590c5c9f86f77477c91c36e7":0,"590c695186f7741e566b64a2":0,"5926bb2186f7744b1c6c6e60":0,"5926d33d86f77410de68ebc0":0,"593d489686f7745c6255d58a":0,"5947e98b86f774778f1448bc":0,"5947eab886f77475961d96c5":0,"59984ab886f7743e98271174":0,"59bfc5c886f7743bf6794e62":0,"59bffbb386f77435b379b9c2":0,"59c0ec5b86f77435b128bfca":0,"59d6088586f774275f37482f":0,"59d6272486f77466146386ff":0,"59e3556c86f7741776641ac2":0,"59e3577886f774176a362503":0,"59e358a886f7741776641ac3":0,"59e3596386f774176c10a2a2":0,"59e35abd86f7741778269d82":0,"59e361e886f774176c10a2a5":0,"59e6152586f77473dc057aa1":0,"59e6687d86f77411d949b251":0,"59e770b986f7742cbd762754":0,"59e7711e86f7746cae05fbe1":0,"59ecc3dd86f7746dc827481c":0,"59f8a37386f7747af3328f06":0,"59f98b4986f7746f546d2cef":0,"59f9cabd86f7743a10721f46":0,"59f9d81586f7744c7506ee62":0,"59faf98186f774067b6be103":0,"59fb257e86f7742981561852":0,"59ff346386f77477562ff5e2":0,"5a0c27731526d80618476ac4":0,"5a0d63621526d8dba31fe3bf":0,"5a0ec13bfcdbcb00165aa685":0,"5a16b672fcdbcb001912fa83":0,"5a16b9fffcdbcb0176308b34":0,"5a17f98cfcdbcb0980087290":0,"5a2a57cfc4a2826c6e06d44a":0,"5a34fe59c4a282000b1521a2":0,"5a367e5dc4a282000e49738f":0,"5a5f1ce64f39f90b401987bc":0,"5a6b592c8dc32e00094b97bf":0,"5a6b5e468dc32e001207faf5":0,"5a718da68dc32e000d46d264":0,"5a7828548dc32e5a9c28b516":0,"5a788068c5856700137e4c8f":0,"5a7ae0c351dfba0017554310":0,"5a7b4960e899ef197b331a2d":0,"5a7c74b3e899ef0014332c29":0,"5a800961159bd4315e3a1657":0,"5a9eb32da2750c00171b3f9c":0,"5a9fbacda2750c00141e080f":0,"5a9fbb74a2750c0032157181":0,"5aa2b923e5b5b000137b7589":0,"5aa2b986e5b5b00014028f4c":0,"5aa2ba71e5b5b000137b758f":0,"5aa66be6e5b5b0214e506e97":0,"5aa7d03ae5b5b00016327db5":0,"5aa7d193e5b5b000171d063f":0,"5aafa857e5b5b00018480968":0,"5ab8dab586f77441cd04f2a2":0,"5ab8f39486f7745cd93a1cca":0,"5ab8f4ff86f77431c60d91ba":0,"5abcbc27d8ce8700182eceeb":0,"5abccb7dd8ce87001773e277":0,"5ac4c50d5acfc40019262e87":0,"5ac66cb05acfc40198510a10":0,"5ac66d015acfc400180ae6e4":0,"5ac66d2e5acfc43b321d4b53":0,"5ac66d725acfc43b321d4b60":0,"5ac66d9b5acfc4001633997a":0,"5ac8d6885acfc400180ae7b0":0,"5addbfbb5acfc400194dbcf7":0,"5ae08f0a5acfc408fb1398a1":0,"5af04b6486f774195a3ebb49":0,"5af0548586f7743a532b7e99":0,"5b057b4f5acfc4771e1bd3e9":0,"5b07db875acfc40dc528a5f6":0,"5b07dd285acfc4001754240d":0,"5b0bbe4e5acfc40dc528a72d":0,"5b0e794b5acfc47a877359b2":0,"5b1fa9b25acfc40018633c01":0,"5b2cfa535acfc432ff4db7a0":0,"5b30ac585acfc433000eb79c":0,"5b363dd25acfc4001a598fd2":0,"5b3a16655acfc40016387a2a":0,"5b3a337e5acfc4704b4a19a0":0,"5b3b6e495acfc4330140bd88":0,"5b40e3f35acfc40016388218":0,"5b40e4035acfc47a87740943":0,"5b4326435acfc433000ed01d":0,"5b4329f05acfc47a86086aa1":0,"5b432b2f5acfc4771e1c6622":0,"5b432b6c5acfc4001a599bf0":1,"5b432b965acfc47a8774094e":1,"5b432be65acfc433000ed01f":1,"5b432c305acfc40019478128":1,"5b432d215acfc4771e1c6624":1,"5b432f3d5acfc4704b4a1dfb":1,"5b44cd8b86f774503d30cba2":1,"5b44cf1486f77431723e3d05":1,"5b44d0de86f774503d30cba8":1,"5b44d22286f774172b0c9de8":1,"5b86a0e586f7745b600ccb23":1,"5ba26383d4351e00334c93d9":1,"5bc9b156d4351e00367fbce9":1,"5bc9c29cd4351e003562b8a3":1,"5bc9c377d4351e3bac12251b":1,"5bd06f5d86f77427101ad47c":1,"5bd0716d86f774171822ef4b":1,"5bd071d786f7747e707b93a3":1,"5bd70322209c4d00d7167b8f":1,"5bead2e00db834001c062938":1,"5bed61680db834001d2c45ab":1,"5beec8b20db834001961942a":1,"5beed0f50db834001c062b12":1,"5bfd297f0db834001a669119":1,"5bfea6e90db834001b7347f3":1,"5bffdc370db834001d23eca8":1,"5bffdd7e0db834001b734a1a":1,"5bffe7930db834001b734a39":1,"5c00076d0db834001d23ee1f":1,"5c0009510db834001966907f":1,"5c010e350db83400232feec7":1,"5c012ffc0db834001d23f03f":1,"5c0517910db83400232ffee5":1,"5c0548ae0db834001966a3c2":1,"5c06595c0db834001a66af6c":1,"5c06c6a80db834001b735491":1,"5c07c60e0db834002330051f":1,"5c07dd120db834001c39092d":1,"5c07df7f0db834001b73588a":1,"5c08f87c0db8340019124324":1,"5c0d2727d174af02a012cf58":1,"5c0d32fcd174af02a1659c75":1,"5c0e51be86f774598e797894":1,"5c0e531286f7747fa54205c2":1,"5c0e533786f7747fa23f4d47":1,"5c0e53c886f7747fa54205c7":1,"5c0e541586f7747fa54205c9":1,"5c0e57ba86f7747fa141986d":1,"5c0e5bab86f77461f55ed1f3":1,"5c0e5edb86f77461f55ed1f7":1,"5c0e746986f7741453628fe5":1,"5c13cd2486f774072c757944":1,"5c165d832e2216398b5a7e36":1,"5c17a7ed2e2216152142459c":1,"5c1a1cc52e221602b3136e3d":1,"5c1bc4812e22164bef5cfde7":1,"5c1bc7752e221602b1779b34":1,"5c46fbd72e2216398b5a8c9c":1,"5c488a752e221602b412af63":1,"5c4eecc32e221602b412b440":1,"5c501a4d2e221602b412b540":1,"5c7955c22e221644f31bfd5e":1,"5ca20d5986f774331e7c9602":1,"5ca21c6986f77479963115a7":1,"5cadc190ae921500103bb3b6":1,"5cadfbf7ae92152ac412eeef":1,"5cc82d76e24e8d00134b4b83":1,"5cde739cd7f00c0010373bd3":1,"5cde7afdd7f00c000d36b89d":1,"5cde7b43d7f00c000d36b93e":1,"5cf638cbd7f00c06595bc936":1,"5cff9e84d7ad1a049e54ed55":1,"5d00ef6dd7ad1a0940739b16":1,"5d025cc1d7ad1a53845279ef":1,"5d0376a486f7747d8050965c":1,"5d0377ce86f774186372f689":1,"5d03784a86f774203e7e0c4d":1,"5d0378d486f77420421a5ff4":1,"5d15cf3bd7ad1a67e71518b2":2,"5d1b317c86f7742523398392":2,"5d1b31ce86f7742523398394":2,"5d1b5e94d7ad1a2b865a96b0":2,"5d2369418abbc306c62e0c80":2,"5d2f0d8048f0356c925bc3b0":2,"5d3eb3b0a4b93615055e84d2":2,"5d40412b86f7743cb332ac3a":2,"5d40419286f774318526545f":2,"5d4041f086f7743cac3f22a7":2,"5d40425986f7743185265461":2,"5d4042a986f7743185265463":2,"5d43021ca4b9362eab4b5e25":2,"5d44064fa4b9361e4f6eb8b5":2,"5d5e7d28a4b936645d161203":2,"5d5fca1ea4b93635fd598c07":2,"5d63d33b86f7746ea9275524":2,"5d67abc1a4b93614ec50137f":2,"5d6d2e22a4b9361bd5780d05":2,"5d6d2ef3a4b93618084f58bd":2,"5dcbd56fdbd3d91b3e5468d5":2,"5de652c31b7e3716273428be":2,"5de7bd7bfd6b4e6e2276dc25":2,"5df24cf80dee1b22f862e9bc":2,"5df8a2ca86f7740bfe6df777":2,"5df8a58286f77412631087ed":2,"5df8ce05b11454561e39243b":2,"5dfa3d2b0dee1b22f862eade":2,"5dfcd0e547101c39625f66f9":2,"5e00903ae9dc277128008b87":2,"5e00c1ad86f774747333222c":2,"5e01ef6886f77445f643baa4":2,"5e208b9842457a4a7a33d074":2,"5e2aef7986f7746d3f3c33f5":2,"5e2af00086f7746d3f3c33f7":2,"5e2af02c86f7746d420957d4":2,"5e2af2bc86f7746d3f3c33fc":2,"5e2af37686f774755a234b65":2,"5e4abb5086f77406975c9342":2,"5e4abc6786f77406812bd572":2,"5e4d34ca86f774264f758330":2,"5e71f6be86f77429f2683c44":2,"5e71f70186f77429ee09f183":2,"5e71fad086f77422443d4604":2,"5e81c3cbac2bb513793cdc75":2,"5e81ebcd8e146c7080625e15":2,"5e848cc2988a8701445df1e8":2,"5e870397991fd70db46995c8":2,"5e8f3423fd7471236e6e3b64":2,"5e9db13186f7742f845ee9d3":2,"5e9dcf5986f7746c417435b3":2,"5ea03f7400685063ec28bfa8":2,"5ea05cf85ad9772e6624305d":2,"5ea17bbc09aa976f2e7a51cd":2,"5ea17ca01412a1425304d1c0":2,"5ef366938cef260c0642acad":2,"5ef61964ec7f42238c31e0c1":2,"5efaf417aeb21837e749c7f2":2,"5f2a9575926fd9352339381f":2,"5f36a0e5fbf956000b716b65":2,"5f5f41476bdad616ad46d631":2,"5f60b34a41e30a4ab12a6947":2,"5f60bf4558eff926626a60f2":2,"5f60c74e3b85f6263c145586":2,"5f60cd6cf2bcbb675b00dac6":2,"5f6339d53ada5942720e2dc3":2,"5f6340d3ca442212f4047eb2":2,"5fb64bc92b1b027b1f50bcf2":2,"5fbb978207e8a97d1f0902d3":2,"5fbcc1d9016cce60e8341ab3":2,"5fbe760793164a5b6278efc8":2,"5fbe7618d6fa9c00c571bb6c":2,"5fc3e272f8b6a877a729eac5":2,"5fc3f2d5900b1d5091531e57":2,"5fce0cf655375d18a253eff0":2,"5fd4c474dd870108a754b241":2,"5fd4c5477a8d854fa0105061":2,"602a9740da11d6478d5a06dc":2,"60339954d62c9b14ed777c06":2,"6033fa48ffd42c541047f728":2,"603409c80ca681766b6a0fb2":2,"60363c0c92ec1c31037959f5":2,"6038b4b292ec1c3103795a0b":2,"6038b4ca92ec1c3103795a0d":2,"60391a8b3364dc22b04d0ce5":2,"60391afc25aff57af81f7085":2,"606587252535c57a13424cfd":2,"606dae0ab0e443224b421bb7":2,"606f2696f2cb2e02a42aceb1":2,"607f201b3c672b3b3a24a800":2,"607f20859ee58b18e41ecd90":2,"609bab8b455afd752b2e6138":2,"609e8540d5c319764c2bc2e9":2,"60a283193cb70855c43a381d":2,"60a7ad2a2198820d95707a2e":2,"60a7ad3a0c5cb24b0134664a":2,"60db29ce99594040e04c4a27":2,"6165ac306ef05c2ce828ef74":2,"617151c1d92c473c770214ab":2,"6176a40f0b8c0312ac75a3d3":2,"6176a48d732a664031271438":2,"6176aca650224f204c1da3fb":2,"617fd91e5539a84ec44ce155":2,"6183afd850224f204c1da514":2,"6184055050224f204c1da540":2,"618428466ef05c2ce828f218":2,"618a431df1eb8e24b8741deb":2,"618cfae774bb2d036a049e7c":3,"6193a720f8ee7e52e42109ed":3,"619cbfccbedcde2f5b3f7bdd":3,"619cc01e0a7c3a1a2731940c":3,"61a4c8884f95bc3b2c5dc96f":3,"61bf83814088ec1a363d7097":3,"61c18d83b00456371a66814b":3,"61f7c9e189e6fb1a5e3ea78d":3,"620109578d82e67e7911abf2":3,"623063e994fc3f7b302a9696":3,"624c2e8614da335f1e034d8c":3,"6259b864ebedf17603599e88":3,"6275303a9f372d6ea97f9ec7":3,"628a60ae6b1d481ff772e9c8":3,"628b5638ad252a16da6dd245":3,"628b9784bcf6e2659e09b8a2":3,"628b9c37a733087d0d7fe84b":3,"628e4e576d783146b124c64d":3,"62963c18dbc8ab5f0d382d0b":3,"62a09ee4cf4a99369e262453":3,"62a0a098de7ac8199358053b":3,"62a0a0bb621468534a797ad5":3,"62a61c988ec41a51b34758d5":3,"62e14904c2699c0ec93adc47":3,"62e2a7138e1ac9380579c122":3,"62e7c4fba689e8c9c50dfc38":3,"62e7e7bbe6da9612f743f1e0":3,"62ff9920fe938a24c90c10d2":3,"63088377b5cd696784087147":3,"63171672192e68c5460cebc5":3,"633ec7c2a6918cb895019c6c":3,"635267ab3c89e2112001f826":3,"6357c98711fb55120211f7e1":3,"63626d904aa74b8fe30ab426":3,"63737f448b28897f2802b874":3,"637b6179104668754b72f8f5":3,"637b620db7afa97bfc3d7009":3,"637b6251104668754b72f8f9":3,"63877c99e785640d436458ea":3,"6389c6c7dbfd5e4b95197e68":3,"63920105a83e15700a00f168":3,"63a0b208f444d32d6f03ea1e":3,"63fc44e2429a8a166c7f61e6":3,"6410733d5dd49d77bd07847e":3,"643ea5b23db6f9f57107d9fd":3,"644674a13d52156624001fbc":3,"645e0c6b3b381ede770e1cc9":3,"64637076203536ad5600c990":3,"646372518610c40fc20204e8":3,"64748cb8de82c85eaf0a273a":3,"6478641c19d732620e045e17":3,"6491c6f6ef312a876705191b":3,"6492d7847363b8a52206bc52":3,"6492ef63cfcf7c89e701abf1":3,"6499849fc93611967b034949":3,"64a536392d2c4e6e970f4121":3,"64abd93857958b4249003418":3,"64afc71497cf3a403c01ff38":3,"64afd81707e2cf40e903a316":3,"64afdb577bb3bfe8fe03fd1d":3,"64afdcb83efdfea28601d041":3,"64be79c487d1510151095552":3,"64be79e2bf8412471d0d9bcc":3,"64c196ad26a15b84aa07132f":3,"64ca3d3954fc657e230529cc":3,"6513ef33e06849f06c0957ca":3,"651450ce0e00edc794068371":3,"65268d8ecb944ff1e90ea385":3,"65290f395ae2ae97b80fdf2d":3,"6530e8587cbfc1e309011e37":3,"6544d4187c5457729210d277":3,"654a4a964b446df1ad03f192":3,"654a4f8bc721968a4404ef18":3,"65573fa5655447403702a816":3,"6557458f83942d705f0c4962":3,"655746010177119f4a097ff7":3,"656df4fec921ad01000481a2":3,"656efaf54772930db4031ff5":3,"656f603f94b480b8a500c0d6":3,"656f611f94b480b8a500c0db":3,"656f63c027aed95beb08f62c":3,"656f664200d62bcd2e024077":3,"656f66b5c6baea13cd07e108":3,"656f9fa0498d1b7e3e071d98":3,"656fa0fb498d1b7e3e071d9c":3,"656fa25e94b480b8a500c0e0":3,"656fa53d94b480b8a500c0e4":3,"656fa61e94b480b8a500c0e8":3,"656fa76500d62bcd2e024080":3,"656fa8d700d62bcd2e024084":3,"656fa99800d62bcd2e024088":3,"656fad8c498d1b7e3e071da0":3,"656fae5f7c2d57afe200c0d7":3,"656faf0ca0dce000a2020f77":3,"656fafe3498d1b7e3e071da4":3,"656fb0bd7c2d57afe200c0dc":3,"656fb21fa0dce000a2020f7c":3,"657089638db3adca1009f4ca":3,"65709d2d21b9f815e208ff95":3,"6570aead4d84f81fd002a033":3,"6571bde39837cc51b800c212":3,"657b22485f444d6dff0c6c2f":3,"657b2797c3dbcb01d60c35ea":3,"657b28d25f444d6dff0c6c77":3,"65815f0e647e3d7246384e14":3,"65ca457b4aafb5d7fc0dcb5d":3,"65fb023261d5829b2d090755":3,"66015072e9f84d5680039678":3,"661ceb1b9311543c7104149b":3,"661cec09b2c6356b4d0c7a36":4,"664a5428d5e33a713b622379":4,"66507eabf5ddb0818b085b68":4,"6662e9aca7e0b43baa3d5f74":4,"6662e9cda7e0b43baa3d5f76":4,"6662e9f37fa79a6d83730fa0":4,"6662ea05f6259762c56f3189":4,"6680304edadb7aa61d00cef0":4,"668e71a8dadf42204c032ce1":4,"668fe5a998b5ad715703ddd6":4,"66992b349950f5f4cd06029f":4,"669fa39b48fc9f8db6035a0c":4,"669fa3d876116c89840b1217":4,"669fa3f88abd2662d80eee77":4,"669fa409933e898cce0c2166":4,"66b5f65ca7f72d197e70bcd6":4,"66b5f661af44ca0014063c05":4,"66b5f666cad6f002ab7214c2":4,"66b5f68de98be930d701c00e":4,"66b5f693acff495a294927e3":4,"66b5f6985891c84aab75ca76":4,"66b5f69ea7f72d197e70bcdb":4,"66b5f6a28ca68c6461709ed8":4,"66bdc28a0b603c26902b2011":4,"66ffa9b66e19cc902401c5e8":4,"67124dcfa3541f2a1f0e788b":4,"6718817435e3cfd9550d2c27":4,"673cab3e03c6a20581028bc1":4,"673f0a38259f5945d70e43a6":4,"673f0a9370a3ddcf0d0ee0b8":4,"673f0b36536d64240f01acd6":4,"67458794e21e5d724e066976":4,"6745895717824b1ec20570a6":4,"674d6121c09f69dfb201a888":4,"674d90b55704568fe60bc8f5":4,"674d91ce6e862d5a95059ed6":4,"674fe9a75e51f1c47c04ec23":4,"67586b7e49c2fa592e0d8ed9":4,"67586bee39b1b82b0d0f9d06":4,"67586c61a0c49554ed0bb4a8":4,"675956062f6ddfe8ff0e2806":4,"6759655674aa5e0825040d62":4,"67597ceea35600b4c10cea86":4,"67597d241d5a44f2f605df06":4,"675ac888803644528007b3f6":4,"675dc9d37ae1a8792107ca96":4,"675dcb0545b1a2d108011b2b":4,"676029a6bdead929d40bc368":4,"676029ca2749de558a0b7e67":4,"676029e22749de558a0b7e69":4,"676029f997f19b78f00a0197":4,"67602a0f97f19b78f00a0199":4,"67602a23c8e72a73250de737":4,"67602a39c8e72a73250de739":4,"676176d362e0497044079f4c":4,"67641b461c2eb66ade05dba6":4,"6764202ae307804338014c1a":4,"6764207f2fa5e32733055c4a":4,"676bf44c5539167c3603e869":4,"678f84bb9e85556ca60f0362":4,"67a4b71ad3228756b6088ee2":4,"67a5c5b6dfdf568c9009af66":4,"67a5c5df782ce4655104db14":4,"67a5c5f37f52620c5b05b4d6":4,"67a5c6068fcd9fb73f0752cf":4,"67a5c61c7f52620c5b05b4d8":4,"67a5c657782ce4655104db16":4,"67a5f917dfdf568c9009af6b":4,"67a5f94e802d287c670bb966":4,"67a5f968fafb8efd440694b6":4,"67a5f989f7041a25760dda36":4,"67a5f9a193f7b62b6b0f6576":4,"67a5f9c8fafb8efd440694b8":4,"67a5f9e7f7041a25760dda38":4,"67a5fa01fafb8efd440694ba":4,"67a9cc9cf05be177170bcd76":4,"67a9ccfff05be177170bcd78":4,"67a9cd18f05be177170bcd7a":4,"67a9cd28cade15e0f00123b6":4,"67a9cd381fb22063280728a6":4,"67a9cd55c2a2d940930aec86":4,"67a9cd6ecade15e0f00123b8":4,"67a9dc769de6826a650ee066":4,"67a9dc997faa4210bb0807c6":4,"67a9dca99de6826a650ee068":4,"67a9dcbac185de5a4d0c2a06":4,"67a9dccf9de6826a650ee06a":4,"67a9dce47faa4210bb0807c8":4,"67a9dd619de6826a650ee06c":4,"67a9e9d04fb4a4a8a00d2826":4,"67a9e9e0c185de5a4d0c2a13":4,"67a9e9f09de6826a650ee074":4,"67a9ea004fb4a4a8a00d2828":4,"67a9ea10c185de5a4d0c2a15":4,"67a9ea39de7fb0f19e077da6":4,"67a9ea7e4fb4a4a8a00d282a":4,"67a9ea98de7fb0f19e077da8":4,"67aaf808bf7609058606a926":4,"67aaf82d508ee9b6440e9c46":4,"67aaf84104dca1c82c071cf6":4,"67aaf851bf7609058606a928":4,"67aaf863de7fb0f19e077db9":4,"67aaf879508ee9b6440e9c48":4,"67ab2eecfe82855dcc0f2af6":4,"67ab2f28dafe3b22670c9116":4,"67ab2f5adafe3b22670c911f":4,"67ab2f94dafe3b22670c912c":4,"67af41dd1eb308667602db4a":4,"67af425c2676ade5750b50e6":4,"67af42942676ade5750b50e8":5,"67af42b38d9ef5c57e0d5126":5,"67b49e7335dec48e3e05e057":5,"67c6de3ce39861860909e8e5":5,"67f90180f07898267b0a4ed7":5,"68418091b5b0c9e4c60f0e7a":5,"684180bc51bf8645f7067bc8":5,"684180ee9b6d80d840042e8a":5,"684181208d035f60230f63f9":5,"6871284e9a353bb50606f3ed":5,"688b3bfa1ed594eccd0c45ee":5,"689166b6c2d6fa42e7044756":5,"68948a95d8f2b85fb705e2a6":5,"6895bb82c4519957df062f82":5,"689b3fffa1295e322207a677":5,"689b404db49f27df1c0873f6":5,"689b880fff8b4adc420f5b56":5,"68a639748e1fe612970728e9":5,"68a6399922b1e0bd360afe56":5,"68a89146212dbbeead0d5636":5,"68a89942431252e29a02dbf6":5,"68a97093431252e29a02dc06":5,"68a986615db8a4a66404ff9a":5,"68a986ca5c0073fa2d0d8cb8":5,"68a98762609a5cb2120ebd26":5,"68a987a1609a5cb2120ebd2f":5,"68a9a04373d52d47830759c7":5,"68a9a0b01696fb8c1e0ee9cc":5,"68a9a1223e1ee5a70504c126":5,"68a9a15d73d52d47830759c9":5,"68a9a85c3e1ee5a70504c12e":5,"68a9a92b838d65bcb3050176":5,"68a9acd9389d6cb1f90af562":5,"68a9adc2bc09b91c4f07dbe6":5,"68a9b3ca0a9c4f9398032c46":5,"68a9b5a5863d2a71fa0494a6":5,"68a9b821cdf661cc5a0626c6":5,"68a9b852cdf661cc5a0626c9":5,"68a9b873a4b28d56c80a1818":5,"68a9be93f260f4e1c2038686":5,"68a9beecbba00932ed0bc256":5,"68aee763130c00663d08aea8":5,"68bedd43af253218c00ebbb2":5,"68bedd86191bb52a5605af8e":5,"68bedd9879c8186398098e69":5,"68bede1d233f2c935b0eda02":5,"68bede2876e02b9e340ef10f":5,"68bede2fd6da72c13f03db91":5,"68bede355f1439bc3c0bf814":5,"68bede896b0736bebc012ad7":5,"68beded9233f2c935b0eda04":5,"68bedee076e02b9e340ef111":5,"68bedeedd6da72c13f03db93":5,"68bee0ee79c8186398098e6b":5,"68bee0fac89ccaee060c81d4":5,"68bee1066b0736bebc012adb":5,"68bee20bede5c8489f08e1b1":5,"68bee21213febe37b20e7e11":5,"68bee28f79c8186398098e6f":5,"68bee2b431902bb4d90c3a2a":5,"68bee2ccd6da72c13f03db95":5,"68bee2d9af253218c00ebbb4":5,"68bee2e0ede5c8489f08e1b5":5,"68bee2e876e02b9e340ef113":5,"68beef31a3433485d30d5ae1":5,"68beef6ca3433485d30d5ae3":5,"68bf405779c8186398099017":5,"68c16b9ab6b75a8a480520a6":5,"68c2940aecc41cc5490bd40e":5,"68caad12269e10396503acfe":5,"68d54d0525ac8590a8075ac3":5,"68d6b3568f9527c33609ce83":5,"68df9908972cf1e1ec07256a":5,"68df991142e96f583d042b8a":5,"68df991dbeba86572e097ceb":5,"68df9927a38a5e37d80df6c9":5,"68df99975d4e135b130392ca":5,"68df99a614ca2428b2017cd8":5,"68df99b2f716906506098308":5,"68df99c05d4e135b130392cc":5,"68f0f60a121d878a2303eedb":5,"68f0f63c645c14a02104142a":5,"68f0f64f183146ea530330aa":5,"68f0f662859ebec8d501b76a":5,"68f153aa7da590b6df0515da":5,"68f15cf222c8979ee308f495":5,"68f15dbab2b53abd200b9378":5,"68f15e26f1aa7e100a0ca208":5,"68f15e53103c5d9d4f022c78":5,"68f244ae22c8979ee308f4d8":5,"68fb41120760c7891606613c":5,"68fb412b0760c7891606613e":5,"68fb4143a854bc7ae80fad3e":5,"68fb4157b280c103230e3b3c":5,"6932abeb5403890d0c09c926":5,"6936fe4a3f4d6dfa3900c33c":5,"6936ff4ec5b365205f082e38":5,"6936ff8734029a096c06f95a":5,"693bb59250fafa102607aeb7":5,"693be003582cc8870b090b41":5,"693be8f650fafa102607aed4":5,"693fd1200ec97e98040bd3f9":5,"693fd13aa490096a05028cc8":6,"69412e1d0045b2176002e4eb":6,"69413241b1ce1e5fbb09ed0a":6,"69774bb0a247161ff1068335":6,"697c79b1daf4828686033fcb":6,"6981d72ed009ad83920da43a":6,"69b10ebfde4dda4a140bddb8":6,"69b11935f3783ec37c03a105":6,"69b124822c6ed131290d921f":6,"69c129fe5929f7d94804fe30":6,"69c12d74e0921a7ebc0f0a58":6,"69c133c82c6b85dee30fab20":6,"69c139c022093da1c50a8808":6,"69c14efe66c213ea750e1960":6,"69c14fa8b33aad3beb036878":6,"69c1632ca078dbb51e0e31b5":6,"69c163b17c7040819b086502":6,"69c264c00f660b3f0d058fcf":6,"69c26593ea474c30ad069f8f":6,"69c26722bf4ff19f50057643":6,"69c26fa8add25b3623091e89":6,"69cbfe34c293038df7002963":6,"69cbfe3a2f657c59da06e262":6,"69cbfe44897389c1870b2337":6,"69cd423343c6b278a2076cca":6,"69ce47ca49b447e32200cbe9":6,"69ce47f01bb66daf5b0d62fd":6,"69ce70a321c1fc42cd01affa":6,"69ce70df606696c00301a760":6,"69ce70ff49b447e32200cc1c":6,"69cf9696b96c8e8d3e002925":6,"69cfc2d7a9102bdca0080070":6,"69cfc7699aed3ea997094cce":6,"69cfc77a596291dd380576e6":6,"69cfe083ce0df53f230f29b0":6,"69cfe095b96c8e8d3e002aa3":6,"69cfef0d6242b966d40803e7":6,"69d3708c8d8009073d0a9df4":6,"69d3c156cdeff2f448010e2e":6,"69d46480fe02b60eed07a402":6,"69f9ebbcaae020b0db02f65d":6,"69f9f0d3df2c2358a9041867":6,"6a158e4abf497aade10030e0":6,"6a15ae2ae5267ba21c07f98f":6,"6a182c6008074115230957e9":6,"6a182c6fec91b71b110147db":6,"6a1eb32c6cd328ea90037455":6,"6a3548e72a963bcdd8098649":6,"6a3549435288a3fe6e085224":6,"6a354a077e4ccdbe95005266":6,"6a354a30652075cf460944c6":6,"6a354a6240e6797a930312e5":6,"6a354a6f8d465a55c70065c8":6,"6a354a7e6632508bd10476d8":6,"6a354a9a9cd7a91b45027a89":6,"6a354aa56632508bd10476dc":6,"6a354abe73339990030ca469":6,"6a3935772db31ca1c800fe26":6,"6a39358c658f5889ba050ef3":6,"6a3bffbebc377285900b85cf":6,"6a3ceab8194a2625b40c8641":6,"6a5615d8a166c11ce900e1a6":6,"6a566628d1d0c640e6034ebb":6,"6a56665a3b664c6b2c0d784a":6,"6a567ae55cbe811cbe0136a8":6,"6a568340263768e2ae0c9696":6,"6a568dda1d89fcfb35010389":6,"6a670ae11ab6ac490a0b9a99":6,"6a7d896ea38adecfcb0c6cbd":6,"6a7d8987b8903961a50d4f70":6,"6a82d9800e3db08b8b0af0eb":6,"6a8317166a6ba231700536ce":6,"6a83172b6a6ba231700536d1":6,"6a83173e350dd848e70feeec":6,"6a83392e992762b7bf08ffb8":6,"6a8339b9512ae66ef40af89b":6,"6a8339d551cfbe231b091a24":6,"6a84620eb9a884488e00094c":6,"6a846223460e01329005b720":6,"6a8462325494d3719f000824":6,"6a84624507f6c3032e00c65d":6,"6aa2d537cfc9b36b300da067":6,"6aa2d55e0b4e81daf20cd212":6,"6aa2d585cfc9b36b300da06a":6,"6aa2d5af0b4e81daf20cd215":6,"6aa2d5d3667ebebca605d8f6":6,"6aa2d5ee11d6c6361804dd57":6,"6ab2d6031c7d617b290dd2b0":6,"6ab2d68819b981e6870f35d3":7,"6ab60a252bc101093f05029f":7,"6ab60a4d5c0779ba1e0aabad":7,"6ab60a57615ae75bdd0e39ce":7,"6ab60a62d60e0dec3e04ff2c":7},loaded=new Map,pending=new Map
+ function showIcon(img){
+  const id=img.dataset.kitIcon,n=packs[id]
+  if(n===undefined||img.hasAttribute('src'))return
+  if(loaded.has(n)){img.src='data:image/webp;base64,'+loaded.get(n)[id];return}
+  if(pending.has(n)){pending.get(n).add(img);return}
+  pending.set(n,new Set([img]))
+  const script=document.createElement('script')
+  script.src='kit-img-'+n+'.js'
+  script.onerror=()=>{pending.delete(n);script.remove()}
+  script.onload=()=>script.remove()
+  document.head.appendChild(script)
+ }
+ window.kitImages=(n,data)=>{
+  loaded.set(n,data)
+  for(const img of pending.get(n)||[])if(img.isConnected)showIcon(img)
+  pending.delete(n)
+ }
+ const lazy=new IntersectionObserver(entries=>{
+  for(const e of entries)if(e.isIntersecting){lazy.unobserve(e.target);showIcon(e.target)}
+ },{rootMargin:'220px'})
+ const watch=element=>{
+  if(element.nodeType===1){
+   if(element.matches('img[data-kit-icon]'))lazy.observe(element)
+   for(const img of element.querySelectorAll('img[data-kit-icon]'))lazy.observe(img)
+  }
+ }
+ new MutationObserver(events=>{
+  for(const ev of events){
+   for(const n of ev.removedNodes)if(n.nodeType===1){
+    if(n.matches('img[data-kit-icon]'))lazy.unobserve(n)
+    for(const img of n.querySelectorAll('img[data-kit-icon]'))lazy.unobserve(img)
+   }
+   for(const n of ev.addedNodes)watch(n)
+  }
+ }).observe(document.body,{subtree:true,childList:true})
+ const locks=questResources.locks
+ const special=new Map()
+ for(const t of QuestAtlas.tasks){
+  const os=new Map(t.objectives.map(o=>[o.id,o]))
+  const north=os.get('617bf6c70cf4a041de5b3972'),west=os.get('61951c30aa0f643f9a0ae1b7')
+  if(north&&west&&north.links?.[0]?.caption.includes('1번 건물'))[north.links,west.links]=[west.links,north.links]
+  for(const o of t.objectives){
+   const ref=questGearRefs[o.id]
+   if(o.id==='5b478f6886f774464201225a')o.points=o.points.filter(p=>p.slug!=='shoreline')
+   o.points=o.points.map(p=>correctLayer(o.id,p))
+   const keys=(ref?.keys||[]).flat()
+   o.keys=keys.map(k=>items[k])
+   o.keyImages=keys.map(k=>({file:'targets/'+k+'.webp',caption:items[k],credit:'Tarkov.dev'}))
+   const name=questResources.qNames[ref?.quest]
+   if(name){o.item=name;for(const im of o.images)if(!im.place)im.caption=name}
+   if(ref?.quest&&o.item)special.set(ref.quest,o.item)
+  }
+ }
+ for(const [id,arr] of Object.entries(locks))locks[id]=arr.map(p=>{
+  if(!p.tile)return correctLayer(id,p)
+  return {...p,floor:AtlasMiniMap.resolve(p)?.label?.split(' · ')[0]}
+ })
+ function remaining(q,here=false,oid=''){
+  const t=tasks[q.id]
+  if(!t)return []
+  const ids=new Set(q.objectives.map(o=>o.id).filter(Boolean))
+  return rows({id:q.id,obj:t.obj.filter(o=>ids.has(o.id))},here,oid)
+ }
+ const iconFor=id=>'<img width="46" height="46" class="kitIcon" alt="" '+(packs[id]===undefined?'loading="lazy" src="targets/'+id+'.webp"':'data-kit-icon="'+id+'"')+'>'
+ const nameOf=(r,id)=>r.questName?(special.get(id)||r.questName):items[id]
+ const sources=(ways,r)=>{
+  if(ways.length===1&&!ways[0].note&&!r.fir)return ''
+  return '<details class="kitSources"><summary>'+(r.questName?'물품 설명':'획득 방법'+(ways.length>1?' '+ways.length+'가지':'')+(r.fir?' · FIR 필수':''))+'</summary>'+
+   (r.fir?'<small>레이드에서 발견 표시가 필요해요. 구매·교환품은 제외했어요.</small>':'')+
+   ways.map(x=>'<div><b>'+esc(x.title)+'</b>'+(x.note?'<small>'+esc(x.note)+'</small>':'')+'</div>').join('')+'</details>'
+ }
+ function render(q,r,mode,more=0){
+  const compact=mode==='compact',mini=mode==='brief',short=compact||mini
+  const alt=r.groups.length,n=alt>1?(r.count>1?alt+'종 중 총 '+r.count+'개':alt+'종 중 택 1'):r.count>1?'×'+r.count:''
+  const zone=short?'':[...new Set(r.zone.map(id=>mapIds.get(id)).filter(Boolean))].join(' / ')
+  const tags='<span class="kitTags"><b>'+(r.opt?'선택 · ':'')+labels[r.kind]+'</b>'+[n,r.fir?'FIR':'',zone].filter(Boolean).map(s=>'<span>'+esc(s)+'</span>').join('')+(more?'<em>외 '+more+'건</em>':'')+'</span>'
+  function draw(g){
+   return g.map(id=>{
+    const ways=obtain(id,r),name=nameOf(r,id),lock=!!locks[id]
+    const showSpot=r.questName&&mode==='task'
+    const act=lock?'data-ki-lock="'+id+'"':showSpot?'data-guide="'+q.key+'" data-objective="'+q.objectives.findIndex(o=>o.id===r.oid)+'"':r.questName?'':'data-ki-price="'+id+'"'
+    const node=short||!act?'span':'button'
+    const sub=mode==='map'&&r.questName?'임무 전용 물품':ways[0]?.title
+    const use=lock&&!mini?'<span class="kiUse">⌖ 사용처</span>':''
+    return '<'+node+' class="kitItem" '+(mini?'':act)+'>'+iconFor(id)+'<span class="kiText"><span class="kitName">'+esc(name)+'</span>'+use+
+     (sub?'<span class="kitHow">'+esc(sub)+'</span>':'')+'</span></'+node+'>'+(short?'':sources(ways,r))
+   }).join('<span class="kiOr">함께</span>')
+  }
+  const limit=short&&r.kind!=='key'?1:3,join='<span class="kiOr">또는</span>'
+  const extra=!short&&alt>limit?'<details class="kitMore"><summary>다른 후보 '+(alt-limit)+'개 보기</summary>'+r.groups.slice(limit).map(draw).join(join)+'</details>':''
+  const node=short?'span':'div'
+  return '<'+node+' class="kitLine '+(r.kind==='key'?'kiKey':order.indexOf(r.kind)<order.indexOf('findQuestItem')?'kiPrep':'kiFind')+'">'+tags+r.groups.slice(0,limit).map(draw).join(join)+extra+'</'+node+'>'
+ }
+ function brief(q,here=false){
+  const all=remaining(q,here).filter(r=>!r.opt)
+  if(!all.length)return ''
+  const picks=all.filter(r=>r.kind==='key').slice(0,2)
+  if(!picks.length)picks.push(all[0])
+  return '<span class="kitBrief">'+picks.map((r,i)=>render(q,r,here?'compact':'brief',i===picks.length-1?all.length-picks.length:0)).join('')+'</span>'
+ }
+ function list(q,o=null){
+  const all=remaining(q,false,o?.id||'')
+  return all.length?'<div class="kitList">'+all.map(r=>render(q,r,o?'map':'task')).join('')+'</div>':''
+ }
+ function route(o,p,summary=false){
+  const id=questGearRefs[o.id]?.quest
+  const text=questResources.hints[o.id]?.text||''
+  const desc=id&&questResources.qOnly[id]
+  const where=p?[shortMap(p.slug),p.floor].filter(Boolean).join(' · '):''
+  const other=!text&&o.links?.length?[...new Set(o.links.map(l=>l.caption))].slice(0,3).join(' · '):''
+  if(!text&&!desc&&!other)return ''
+  return '<div class="kitRoute"><b>'+esc(where||'목표물 확인')+'</b>'+esc(text||other)+(desc&&desc!==o.item?'<small>'+esc(desc)+'</small>':'')+'</div>'
+ }
+ function priority(q){
+  const all=remaining(q,true).filter(r=>!r.opt)
+  if(!all.length)return 3
+  return all[0].kind==='key'?0:rank(all[0])<order.indexOf('findQuestItem')?1:2
+ }
+ function door(id){
+  const rows=locks[id]
+  if(!rows)return null
+  const name=items[id],o={kind:'사용처',text:name,points:rows.filter(p=>!p.tile),extra:rows.filter(p=>p.tile),images:[],keyImages:[]}
+  return {id:'door-'+id,door:id,key:'k'+id,name,objectives:[o]}
+ }
+ function doorInfo(id){
+  const tip=questResources.guide[id]?.tip?.text
+  return tip?'<div class="kitRoute kiFindDoor"><b>열쇠 구하는 곳</b>'+esc(tip)+'</div>':''
+ }
+ function priceButton(id){
+  return locks[id]?'<button class="kiPriceLink" data-ki-lock="'+id+'">'+icon('scope')+' 열쇠 사용처 · '+locks[id].length+'곳</button>':''
+ }
+ return {brief,list,route,door,doorInfo,priority,priceButton,locks,remaining}
+})()

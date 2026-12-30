@@ -1,0 +1,440 @@
+'use strict'
+// Pocket guides are entirely local. PC snapshots never contain image URLs.
+// Missing ids in the v1.0 bridge are handled only if the quest is unambiguous.
+const questUI=(()=>{
+ const atlas=window.QuestAtlas?.tasks||[]
+ const maps=new Map(ref.maps.map(m=>[m.slug,m]))
+ const mapIds=new Map(ref.maps.map(m=>[m.id,m]))
+ const kinds={'방문':'visit','획득':'collect','설치':'plant','표식':'mark','사용':'plant','제출':'collect','탈출':'exit','처치':'other','기타':'other'}
+ const getKind=o=>o.kind==='사용처'?'lock':kinds[o.kind]||'other'
+ const picOK=image=>image&&/^targets\/[a-zA-Z0-9_.-]+\.(?:png|jpg|jpeg|webp)$/i.test(image.file)&&!image.file.includes('..')
+ const allowedWiki=link=>/^https:\/\/escapefromtarkov\.fandom\.com\/wiki\/File:[^\\/?#\s]+$/i.test(link?.source||'')
+ const links=o=>(o.links||[]).filter(allowedWiki)
+ const extras=o=>(o.extra||[]).filter(p=>maps.has(p.slug)&&Number.isFinite(p.x)&&Number.isFinite(p.z))
+ const known=p=>ok(p)&&maps.has(p.slug)&&(maps.get(p.slug).files.length||maps.get(p.slug).jpg)
+ const unique=arr=>[...new Set(arr.filter(Boolean))]
+ const mapTitle=p=>maps.get(p.slug)?.name||''
+ const floorTitle=p=>p.floor||(p.file&&maps.get(p.slug)?.files.find(f=>f.file===p.file)?.title)||''
+ const location=p=>p?unique([mapTitle(p),floorTitle(p)]).join(' · '):''
+ const base=p=>maps.get(p.slug)?.files[0]?.file||p.slug
+ const differentFloor=(p,current)=>manualFloor&&(p.file||base(p))+'.svg'!==current&&maps.get(p.slug).files.length>1
+ function pointChoices(o){
+   // Day/night and the two Ground Zero level brackets can share identical
+   // coordinates. Prefer the current map's own entry once per physical point.
+   const uniquePoints=[]
+   for(const p of o.points){
+     const same=uniquePoints.findIndex(other=>other.slug!==p.slug&&base(p)===base(other)&&Math.hypot(p.u-other.u,p.v-other.v)<.00012&&p.file===other.file)
+     if(same<0)uniquePoints.push(p)
+     else if(p.slug===region.slug)uniquePoints[same]=p
+   }
+   return uniquePoints
+ }
+ const stage=p=>{
+  const r=maps.get(p.slug),f=r.files.find(f=>f.file===p.file)||r.files[0]
+  return 'maps/'+(f?f.file+'.svg':r.jpg)
+ }
+ function entry(t,q,index){
+  const objectives=(q?.objectives||t.objectives.map(text=>({text}))).map((o,j)=>({
+   ...o,kind:kinds[o.kind]?o.kind:'기타',text:o.text||t.objectives[j]||o.item||'목표 확인',
+   points:(o.points||[]).filter(known),images:(o.images||[]).filter(picOK),keyImages:(o.keyImages||[]).filter(picOK)
+  }))
+  const names=unique([...t.m.map(id=>mapIds.get(id)?.name),...objectives.flatMap(o=>o.points.concat(extras(o)).map(mapTitle))])
+  const meta=[t.trader,'Lv.'+t.l,...names].filter(Boolean).join(' · ')
+  const words=norm([t.name,t.en,t.trader,...names,...t.objectives,...objectives.flatMap(o=>[o.text,o.item,o.kind,...(o.keys||[])])].join(' '))
+  return {id:q?.id,key:'r'+index,name:t.name,en:t.en,meta,objectives,words,level:t.l}
+ }
+ const book=ref.tasks.map((t,i)=>{
+   const aligned=atlas[i],q=aligned?.name===t.name&&aligned.en===t.en?aligned:atlas.find(q=>q.name===t.name&&q.en===t.en)
+   return entry(t,q,i)
+ })
+ const byId=new Map(book.filter(q=>q.id).map(q=>[q.id,q]))
+ const byName=new Map
+ for(const q of book)byName.set(q.name,byName.has(q.name)?null:q)
+ const sorted=book.slice().sort((a,b)=>a.level-b.level)
+ let active=[],signature='',viewing=null,focus=null,onMap=[],gallery=[],photoIndex=0,closeMini=null,sourceLinks=[]
+ const sources=document.createElement('div')
+ sources.id='targetSources'
+ $('targetViewer').appendChild(sources)
+ const badImages=new Set
+ const lookup=key=>key?.[0]==='k'?viewing?.quest:key?.[0]==='r'?book[+key.slice(1)]:active[+key.slice(1)]
+ let returnTo=null
+ function currentQuest(raw,index){
+   const knownQuest=raw.id?byId.get(raw.id):byName.get(raw.name)
+   const src=knownQuest?.objectives||[],bridge=(raw.points||[]).filter(ok).map(({u,v})=>({u,v,slug:s.map})).filter(known)
+   const names=raw.objectives||[]
+   const same=(a,b)=>a.slug===b.slug&&Math.hypot(a.u-b.u,a.v-b.v)<.00012
+   let objectives
+   if(knownQuest&&Array.isArray(raw.objectiveIds)){
+     objectives=src.filter(o=>o.id&&raw.objectiveIds.includes(o.id))
+   }else if(knownQuest){
+     // Older bridges omit ids. Match the remaining texts or an exact PC point,
+     // never zip a shortened objective list to the full archived list.
+     const clean=x=>norm(x).replace(/하기$/,'')
+     const left=names.map(clean)
+     objectives=src.filter(o=>o.points.some(p=>bridge.some(v=>same(p,v)))||
+        left.some(t=>t.length>3&&(clean(o.text)===t||clean(o.text).endsWith(t))))
+   }else objectives=[]
+   const other=bridge.filter(v=>!objectives.some(o=>o.points.some(p=>same(p,v))))
+   if(other.length)objectives.push({kind:'기타',text:'PC 지도에서 확인된 임무 지점',points:other,images:[]})
+   if(!objectives.length)for(const text of names)objectives.push({kind:'기타',text,points:[],images:[]})
+   return {key:'a'+index,name:raw.name,meta:raw.area||'진행 중',id:knownQuest?.id,objectives,active:true,remaining:names}
+ }
+ function sync(){
+   const rows=online()?s.quests||[]:[]
+   const sig=JSON.stringify([!!online(),s.map,rows])
+   if(sig===signature)return
+   signature=sig
+   active=rows.map(currentQuest)
+   if(viewing?.quest.active){
+     const was=viewing,old=was.quest
+     const q=active.find(q=>q.id?q.id===old.id:q.name===old.name)
+     const o=q?.objectives.find(o=>o.id?o.id===was.o.id:o.text===was.o.text)
+     if(!o||!o.points.length){reset();return}
+     const p=o.points.find(p=>p.slug===was.p.slug&&p.u===was.p.u&&p.v===was.p.v)
+     if(!p){reset();return}
+     viewing={quest:q,o,p,liveMap:was.liveMap}
+   }
+ }
+ function rowsFor(q,slug){
+   return q.objectives.flatMap((o,oi)=>(slug?o.points:pointChoices(o)).filter(p=>!slug||p.slug===slug)
+    .map(p=>({q,o,p,oi,pi:o.points.indexOf(p)})))
+ }
+ const chosen=r=>viewing&&r.q===viewing.quest&&r.o===viewing.o&&r.p===viewing.p
+ function mapUpdate(){
+   sync()
+   if(viewing?.quest.active&&online()&&viewing.liveMap!==s.map)reset()
+   if(viewing)pickRegion(maps.get(viewing.p.slug))
+   else if(online())pickRegion(maps.get(s.map))
+   onMap=(viewing?[viewing.quest]:active).flatMap(q=>rowsFor(q,region.slug).sort((a,b)=>Number(!!a.o.random)-Number(!!b.o.random)))
+   onMap.forEach((row,i)=>row.n=i+1)
+   $('map').classList.toggle('qViewing',!!viewing)
+ }
+ const badge=o=>'<b class="qBadge '+getKind(o)+'">'+esc(o.kind)+'</b>'
+ function metaLine(o){
+   return [o.random?'출현 후보 · 무작위':'',o.optional?'선택 목표':'',o.fir?'FIR 필요':'',o.item&&!o.text.includes(o.item)?o.item:'',o.count>1?'×'+o.count:'',o.seconds>0?o.seconds+'초':'',
+    ''].filter(Boolean).join(' · ')
+ }
+ function unavailable(o){
+   if(extras(o).length)return ''
+   if(o.missingMap)return '지도 좌표 변환 미지원'
+   if(o.points.length)return ''
+   if(['findItem','findQuestItem','mark','plantItem','visit','plantQuestItem'].includes(o.type))return '확인된 고정 좌표 없음'
+   return ''
+ }
+ const images=o=>o.images.filter(img=>!badImages.has(img.file))
+ const keyPics=o=>(o.keyImages||[]).filter(img=>!badImages.has(img.file))
+ const targetSummary=o=>[o.points.length?'지도 '+pointChoices(o).length+'곳':unavailable(o),
+   extras(o).length?'상세 지도 '+extras(o).length+'곳':'',images(o).length?'이미지 '+images(o).length+'장':'',
+   keyPics(o).length?'열쇠 사진':'',links(o).length?'위키 사진':''].filter(Boolean).join(' · ')
+ const shot=(img,lazy=true)=>'<img '+(lazy?'loading="lazy" ':'')+'src="'+esc(img.file)+'" alt="'+esc(img.caption||'목표 이미지')+'">'
+ function taskLine(q,o,oi){
+   const attrs='data-guide="'+q.key+'" data-objective="'+oi+'"',img=images(o)[0]||keyPics(o)[0]
+   const actionable=o.points.length||img||extras(o).length||links(o).length
+   const text='<span class="qRowMain"><span class="qRowTitle">'+badge(o)+'<span>'+esc(o.text)+'</span></span>'+
+    (metaLine(o)?label(metaLine(o)):'')+(targetSummary(o)?'<small class="'+(actionable?'green':'')+'">'+esc(targetSummary(o))+(actionable?' ›':'')+'</small>':'')+'</span>'
+   const preview=img?'<button class="qThumb" '+attrs+' data-picture aria-label="목표 이미지 확대">'+shot(img)+'</button>':''
+   return '<div class="qRow">'+(actionable?'<button class="qRowOpen" '+attrs+'>'+text+'</button>':text)+preview+'</div>'+pocketKit.route(o,o.points.find(p=>p.slug===region.slug)||o.points[0]||extras(o)[0],true)
+ }
+ function task(q){
+   const extras=q.remaining?.length&&!q.objectives.every(o=>q.remaining.includes(o.text))
+   return '<details class="qTask" data-guide-id="'+q.key+'" data-quest-id="'+esc(q.id||q.name)+'"><summary>'+pocketKit.brief(q)+esc(q.name)+'</summary>'+label(q.meta)+
+    (q.en&&q.name!==q.en?label(q.en):'')+(extras?'<details class="qRaw"><summary>PC 진행 목록</summary>'+list(q.remaining)+'</details>':'')+
+    q.objectives.map((o,i)=>taskLine(q,o,i)).join('')+'</details>'
+ }
+ function fillKit(row){
+   if(!row.open||row.dataset.kitReady)return
+   const q=lookup(row.dataset.guideId)
+   if(!q)return
+   row.dataset.kitReady='true'
+   row.querySelector('summary').insertAdjacentHTML('afterend',pocketKit.list(q))
+ }
+ document.addEventListener('toggle',e=>{if(e.target.matches?.('details.qTask'))fillKit(e.target)},true)
+ const priorityList=()=>active.slice().sort((a,b)=>pocketKit.priority(a)-pocketKit.priority(b))
+ function refreshTasks(){
+   sync()
+   $('qCount').textContent=online()?active.length:''
+   const opened=new Set([...$('active').querySelectorAll('.qTask[open]')].map(d=>d.dataset.questId))
+   html('active',priorityList().map(task).join('')||info(online()?'현재 진행 중인 임무가 없습니다.':'PC와 연결하면 진행 중인 임무가 먼저 표시돼요. 아래 사전에서 지점과 이미지를 확인할 수 있어요.'))
+   for(const row of $('active').querySelectorAll('.qTask'))if(opened.has(row.dataset.questId)){row.open=true;fillKit(row)}
+ }
+ function search(){
+   const key=norm($('qsearch').value)
+   const results=key?sorted.filter(q=>q.words.includes(key)).sort((a,b)=>Number(norm(b.name+b.en).includes(key))-Number(norm(a.name+a.en).includes(key))):sorted
+   const open=new Set([...$('qresults').querySelectorAll('details.qTask[open]')].map(d=>d.dataset.guideId))
+   $('qresults').innerHTML=results.slice(0,qLimit).map(task).join('')||info('일치하는 임무가 없습니다.')
+   for(const row of $('qresults').querySelectorAll('details.qTask'))if(open.has(row.dataset.guideId)){row.open=true;fillKit(row)}
+   show('moreQ',qLimit<results.length)
+ }
+ function crop(p){
+   // Show the original map at the actual point. Never imply a map crop is a photo.
+   return '<span class="qCrop"><img src="'+esc(stage(p))+'" alt="'+esc(location(p))+' 지도 확대" style="transform:translate('+(-100*p.u)+'%,'+(-100*p.v)+'%)"><i></i></span>'
+ }
+ function openGallery(q,o,p,preferMap=false){
+   const real=images(o).concat(keyPics(o).map(img=>({...img,caption:'열쇠 · '+img.caption})))
+   gallery=real.map(img=>({img,caption:(img.place?'현장 참고 · ':'')+(img.caption||o.item||o.text),credit:img.credit||'Tarkov.dev'}))
+   if(p)gallery.push({p,caption:location(p)+' · 위치 확대도',credit:'지도 · Tarkov.dev 커뮤니티'})
+   for(const [i,x] of extras(o).entries())gallery.push({extra:x,caption:location(x)+' · '+o.text,
+      credit:'상세 지도 '+(i+1)+' / '+extras(o).length+(o.random?' · 출현 후보 · 무작위':'')})
+   sourceLinks=links(o)
+   $('targetViewer').querySelector('.kitRoute')?.remove()
+   $('targetCredit').parentElement.insertAdjacentHTML('afterend',q.door?pocketKit.doorInfo(q.door):pocketKit.route(o,p||extras(o)[0]))
+   sources.hidden=!sourceLinks.length
+   sources.innerHTML=sourceLinks.length?'<details><summary>위키 현장 사진 '+sourceLinks.length+'장 ↗</summary>'+
+     sourceLinks.map((link,i)=>'<button data-wiki-image="'+i+'">'+esc(link.caption||'현장 이미지')+' '+icon('arrow')+'</button>').join('')+
+     label('선택한 사진을 외부 브라우저에서 열어요.')+'</details>':''
+   sources.querySelector('details')?.addEventListener('toggle',e=>{
+     if(e.target.open)sources.scrollIntoView({block:'nearest'})
+   })
+   if(!gallery.length&&sourceLinks.length)gallery.push({caption:o.text,credit:'아래에서 현장 사진을 선택하세요.'})
+   if(!gallery.length)return toast('확인된 목표 이미지가 없습니다.')
+   $('targetTitle').textContent=q.name+' · '+o.kind
+   const preferred=gallery.findIndex(r=>r.extra?.slug===region.slug)
+   photoIndex=preferMap?(preferred>=0?preferred:Math.max(0,gallery.findIndex(r=>r.extra))):0
+   if(!$('targetViewer').open)$('targetViewer').showModal()
+   refreshGallery();$('targetViewer').scrollTop=0
+ }
+ function refreshGallery(){
+   if(typeof closeMini==='function')closeMini()
+   closeMini=null
+   const r=gallery[photoIndex],frame=$('targetFrame')
+   frame.classList.toggle('qExtra',!!r.extra)
+   frame.innerHTML=r.img?shot(r.img,false):r.p?crop(r.p):''
+   if(r.extra){
+     const {slug,x,y,z}=r.extra
+     if(window.AtlasMiniMap?.mount){
+       closeMini=window.AtlasMiniMap.mount(frame,{map:slug,x,y,z})
+     }else frame.textContent='상세 지도 파일이 없습니다.'
+   }
+   $('targetCaption').textContent=r.caption
+   $('targetCredit').textContent=r.credit
+   $('targetCount').textContent=(photoIndex+1)+' / '+gallery.length
+   $('targetCount').parentElement.hidden=gallery.length<2
+ }
+ $('targetClose').onclick=()=>$('targetViewer').close()
+ $('targetViewer').onclose=()=>{
+   if(typeof closeMini==='function')closeMini()
+   closeMini=null;gallery=[];sourceLinks=[];sources.replaceChildren();$('targetFrame').replaceChildren()
+ }
+ $('targetViewer').onclick=e=>{if(e.target===$('targetViewer'))$('targetViewer').close()}
+ for(const [id,delta] of [['targetPrev',-1],['targetNext',1]])$(id).onclick=()=>{
+   photoIndex=(photoIndex+delta+gallery.length)%gallery.length;refreshGallery()
+ }
+ document.addEventListener('error',e=>{
+   const img=e.target,file=img?.getAttribute?.('src')
+   if(!file?.startsWith('targets/'))return
+   badImages.add(file)
+   if(img.closest('#targetFrame')){
+      gallery=gallery.filter(page=>page.img?.file!==file)
+      if(gallery.length){photoIndex=0;refreshGallery()}
+      else{$('targetFrame').replaceChildren();$('targetFrame').textContent='이미지를 열지 못했어요.'}
+   }else if(img.closest('.qThumb')){img.closest('.qThumb').hidden=true}
+   else if(img.closest('.qMedia')&&viewing)brief()
+ },true)
+ function reset(){
+   if(viewing){manualFloor='';zoom=1;px=py=0}
+   viewing=null;focus=null;returnTo=null
+ }
+ function close(){
+   const prev=viewing?.quest.door?returnTo:null
+   reset()
+   if(prev){
+    pickRegion(prev.region)
+    if(prev.viewing){
+     const {quest:q,o,p}=prev.viewing
+     if(!q.active||active.includes(q))return showTarget(q,q.objectives.indexOf(o),o.points.indexOf(p))
+    }
+    manualFloor=prev.floor;zoom=prev.zoom;px=prev.px;py=prev.py
+   }
+   refreshMap();$('brief').scrollTop=0
+   if(prev){go(prev.page);$(prev.page).scrollTop=prev.y;$('brief').scrollTop=prev.scroll}
+ }
+ function openDoor(id){
+   const q=pocketKit.door(id)
+   if(!q)return toast('확인된 사용처가 없어요.')
+   const o=q.objectives[0]
+   if(!o.points.length)return openGallery(q,o,null,true)
+   const old={page,region,viewing:page==='map'?viewing:null,zoom,px,py,floor:manualFloor,y:$(page).scrollTop,scroll:$('brief').scrollTop}
+   showTarget(q,0)
+   returnTo=old
+ }
+ function showTarget(q,oi,pi){
+   const o=q?.objectives[oi]
+   if(!o)return
+   if(!o.points.length||(!Number.isFinite(pi)&&extras(o).some(p=>p.slug===region.slug)))return openGallery(q,o,null,true)
+   const p=o.points[pi]||o.points.find(p=>p.slug===region.slug)||o.points[0]
+   const m=maps.get(p.slug)
+   if(!m)return
+   const isNew=region.slug!==p.slug||!viewing
+   pickRegion(m)
+   manualFloor=(m.files.find(f=>f.file===p.file)||m.files[0])?.file||''
+   viewing={quest:q,o,p,liveMap:s.map}
+   exitsOpen=false;manualPin=null;focus=p
+   $('questTab').classList.add('on');$('exitTab').classList.remove('on')
+   $('qsearch').blur()
+   const scale=o.kind==='방문'?3.2:o.random?3.8:6
+   zoom=isNew?scale:Math.max(scale,zoom)
+   go('map');refreshMap()
+   $('brief').scrollTop=0
+   const strip=$('brief').querySelector('.qStrip')
+   const chip=strip?.querySelector('.isCurrent')
+   if(chip)strip.scrollLeft=chip.offsetLeft-(strip.clientWidth-chip.clientWidth)/2
+ }
+ function jump(q){
+   const rr=rowsFor(q)
+   const ranked=rr.slice().sort((a,b)=>Number(!!a.o.random)-Number(!!b.o.random)||Number(a.p.slug!==region.slug)-Number(b.p.slug!==region.slug)||Number(a.o.optional)-Number(b.o.optional))
+   const row=ranked[0]
+   const mini=q.objectives.find(o=>extras(o).some(p=>p.slug===region.slug))||(!row&&q.objectives.find(o=>extras(o).length))
+   if(mini)return openGallery(q,mini,null,true)
+   if(row)return showTarget(q,row.oi,row.pi)
+   go('tasks')
+   const target=$('active').querySelector('[data-guide-id="'+q.key+'"]')
+   if(target){target.open=true;target.scrollIntoView({block:'center'})}
+ }
+ function line(q,i){
+   const rr=rowsFor(q,region.slug),n=onMap.find(r=>r.q===q)?.n
+   const msg=rr.find(r=>!r.o.optional&&!r.o.random)?.o||rr.find(r=>!r.o.random)?.o||rr[0]?.o||q.objectives[0]
+   const tag=n?(rr.length>1?n+'–'+(n+rr.length-1):n):rr.length?rr.length+'곳':q.objectives.some(o=>extras(o).some(p=>p.slug===region.slug))?'상세 지도':q.meta
+   const name='<span class="qLineTitle"><b>'+esc(tag)+'</b>'+esc(q.name)+'</span>'
+   return '<button class="line qLine" '+(q.active?'data-q="'+q.key.slice(1)+'"':'data-map-quest="'+q.key+'"')+'>'+pocketKit.brief(q,true)+name+
+    (msg?'<span class="qLineNote">'+badge(msg)+'<span>'+esc(msg.text)+'</span></span>':'')+'</button>'
+ }
+ function mapList(){
+   if(!active.length){
+     const local=sorted.filter(q=>q.objectives.some(o=>o.points.concat(extras(o)).some(p=>p.slug===region.slug)))
+     return '<button class="qIndex" data-index><span>'+esc(region.name)+' 퀘스트 '+local.length+'개</span><span>사전 검색 '+icon('arrow')+'</span></button>'+
+      local.slice(0,12).map(line).join('')+(local.length>12?'<button class="wide" data-index>지역 퀘스트 전체 보기</button>':'')+
+      (!local.length?info('이 지역에 확인된 퀘스트 지점이 없습니다.'):'')
+   }
+   return priorityList().map(line).join('')+'<button class="wide" data-index>이 지역 퀘스트 검색</button>'
+ }
+ function card(){
+   const {quest:q,o,p}=viewing
+   const img=images(o)[0],spots=rowsFor(q),keyCount=keyPics(o).length
+   const index=spots.findIndex(chosen)
+   const back=online()&&region.slug!==s.map?'PC 지도':'목록'
+   const n=onMap.find(chosen)?.n
+   const placeName=location(p)+(differentFloor(p,file)?' · 다른 층':'')
+   const bar='<div class="qHead"><button data-unfocus aria-label="'+back+' 돌아가기">‹ '+back+'</button><strong>'+esc(q.name)+'</strong>'+
+       (spots.length>1?'<button data-shift="-1" aria-label="이전 지점">‹</button><small>'+(index+1)+' / '+spots.length+'</small><button data-shift="1" aria-label="다음 지점">›</button>':'')+'</div>'
+   const media='<button class="qMedia" data-gallery aria-label="'+(img||keyCount?'목표 이미지 확대':'위치 확대도 보기')+'">'+
+    (img?shot(img,false):keyCount?shot(keyPics(o)[0],false):crop(p))+'<small>'+(img?(img.place?'현장 참고':'이미지 '+(images(o).length+keyCount)):keyCount?'열쇠 사진':'위치 확대도')+icon('fit')+'</small></button>'
+   const title='<span class="qFocusTitle">'+badge(o)+'<strong>'+esc(o.text)+'</strong></span>'
+   const detail='<button class="qFocusText" data-recenter>'+title+'<span class="qLocation">'+icon('scope')+' '+n+' · '+esc(placeName)+'</span>'+
+    (metaLine(o)?label(metaLine(o)):'')+'</button>'
+   const strip=spots.length>1?'<div class="qStrip">'+spots.map(r=>{
+     const here=chosen(r),same=r.p.slug===region.slug
+     const label=same?onMap.find(x=>x.o===r.o&&x.p===r.p)?.n:mapTitle(r.p)
+     return '<button data-guide="'+q.key+'" data-objective="'+r.oi+'" data-spot="'+r.pi+'" class="'+getKind(r.o)+(here?' isCurrent':'')+'" aria-pressed="'+here+'">'+
+      '<b>'+esc(label)+'</b>'+esc(r.o.kind)+(floorTitle(r.p)?' · '+esc(floorTitle(r.p)):'')+'</button>'
+   }).join('')+'</div>':''
+   if(q.door){
+    const choices=spots.map(v=>'<button data-guide="'+q.key+'" data-objective="0" data-spot="'+v.pi+'" class="'+(chosen(v)?'isCurrent':'')+'">'+esc(location(v.p))+' · '+esc(v.p.kind)+' '+(v.pi+1)+'</button>').join('')
+    return '<div class="keyPanel"><div class="kiBar"><button data-ki-back>‹ 이전</button>열쇠 사용처</div><b>'+esc(q.name)+'</b>'+
+     '<button class="kiLocation" data-recenter>'+icon('scope')+esc(placeName+' · '+p.kind+(p.power?' · 전력 필요':''))+'</button>'+
+     (spots.length>1?'<div class="qStrip">'+choices+'</div>':'')+pocketKit.doorInfo(q.door)+
+     '<button class="kiPriceLink" data-ki-price="'+q.door+'">시세 보기</button></div>'
+   }
+   const scene=images(o).find(i=>i.place)
+   return bar+'<div class="qFocus">'+media+detail+'</div>'+strip+pocketKit.route(o,p)+
+    (scene?'<button class="kiScene" data-ki-scene>'+shot(scene)+'<span>현장 참고 · '+esc(scene.caption)+' ↗</span></button>':'')+pocketKit.list(q,o)
+ }
+ function brief(){html('brief',viewing?card():mapList())}
+ function handle(e){
+   const lock=e.target.closest('[data-ki-lock]')
+   if(lock){e.preventDefault();return openDoor(lock.dataset.kiLock)}
+   const price=e.target.closest('[data-ki-price]')
+   if(price){
+     const row=records.find(x=>x.id===price.dataset.kiPrice)
+     if(row){preview=row;refreshPrices();go('prices');$('prices').scrollTop=0}
+     return
+   }
+   const b=e.target.closest('button');if(!b)return
+   const attr=b.dataset
+   if('kiBack'in attr)return close()
+   if('wikiImage'in attr){
+     const link=sourceLinks[+attr.wikiImage]
+     if(allowedWiki(link)&&$('targetViewer').open&&api?.openExternal)api.openExternal(link.source)
+     return
+   }
+   if('unfocus'in attr)return close()
+   if('index'in attr){
+     $('qsearch').value=region.name;qLimit=18;search();go('tasks')
+     $('qsearch').scrollIntoView({block:'start'});return
+   }
+   if('guide'in attr){
+     const q=lookup(attr.guide),oi=+attr.objective,o=q?.objectives[oi]
+     if(!o)return
+     if('picture'in attr)return openGallery(q,o,o.points.find(p=>p.slug===region.slug)||o.points[0])
+     showTarget(q,oi,+attr.spot);return
+   }
+   if('mapQuest'in attr)return jump(lookup(attr.mapQuest))
+   if('q'in attr&&active[+attr.q])return jump(active[+attr.q])
+   if('targetPin'in attr){
+     const r=onMap[+attr.targetPin-1]
+     if(r)showTarget(r.q,r.oi,r.pi)
+     return
+   }
+   if(!viewing)return
+   const {quest:q,o,p}=viewing
+   if('kiScene'in attr){
+     openGallery(q,o,p)
+     const i=gallery.findIndex(x=>x.img?.place)
+     if(i>=0){photoIndex=i;refreshGallery()}
+     return
+   }
+   if('gallery'in attr)return openGallery(q,o,p)
+   if('shift'in attr||'recenter'in attr){
+     const rr=rowsFor(q),i=rr.findIndex(chosen),r=rr[(i+rr.length+(+attr.shift||0))%rr.length]
+     if('recenter'in attr)zoom=Math.max(zoom,3.2)
+     showTarget(q,r.oi,r.pi)
+   }
+ }
+ document.addEventListener('click',handle)
+ function outline(r){
+   const points=r.p.outline
+   if(!Array.isArray(points)||points.length<3||!points.every(p=>Array.isArray(p)&&p.slice(0,2).length===2&&p.slice(0,2).every(Number.isFinite)))return ''
+   return '<svg class="qZone '+getKind(r.o)+'" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><polygon vector-effect="non-scaling-stroke" points="'+points.map(([u,v])=>u*1000+','+v*1000).join(' ')+'"/></svg>'
+ }
+ function pins(w,h,current){
+   if(exitsOpen||!onMap.length)return ''
+   // Anchors keep their measured position. Co-located or close objectives share
+   // a pin until the user zooms in or cycles them using the objective strip.
+   const groups=[]
+   let area=''
+   for(const r of onMap){
+     const {p}=r
+     if(differentFloor(p,current))continue
+     if(chosen(r))area=outline(r)
+     const group=groups.find(g=>Math.hypot((g[0].p.u-p.u)*w,(g[0].p.v-p.v)*h)<32)
+     if(group)group.push(r);else groups.push([r])
+   }
+   return area+groups.map(group=>{
+      const row=group.find(chosen)||group[0],{p,q,o,n}=row
+      const next=chosen(row)&&group.length>1?group[(group.indexOf(row)+1)%group.length]:row
+      const floor=!manualFloor&&p.file&&p.file+'.svg'!==current?floorTitle(p):''
+      return '<button class="qPin '+getKind(o)+(o.random?' qRandom':'')+(chosen(row)?' qCurrent':'')+'" style="'+project(p)+'" data-target-pin="'+next.n+'" aria-label="'+esc(n+' '+q.name+' · '+o.kind+' '+o.text)+'">'+
+       '<b>'+n+(o.random?'?':'')+'</b>'+(group.length>1?'<small>+'+(group.length-1)+'</small>':'')+(floor?'<em>'+esc(floor)+'</em>':'')+'</button>'
+   }).join('')
+ }
+ function legend(){
+   if(exitsOpen)return ''
+   if(viewing){
+     const row=onMap.find(chosen)
+     if(row&&differentFloor(row.p,file))return '다른 층 · 아래 설명을 눌러 목표로 복귀'
+     return '목표 '+(row?.n||'')+' · '+(viewing.o.random?'출현 후보 · 무작위':viewing.o.kind)+' · '+location(viewing.p)
+   }
+   if(manualPin)return ''
+   if(onMap.length)return '진행 목표 '+onMap.length+'곳 · 번호를 눌러 확인'
+   return ''
+ }
+ const takeCenter=()=>{const p=focus;focus=null;return p}
+ function onLocate(){
+    if(viewing&&viewing.p.slug!==s.map)reset()
+    else{focus=null;manualFloor=''}
+ }
+ return {pins,legend,brief,mapUpdate,reset,close,takeCenter,onLocate,
+   selected:()=>!!viewing,selectedPoint:()=>viewing?.p,
+   tab:()=>viewing?'목표 위치':online()?'진행 임무 '+active.length:'지역 임무',
+   refreshTasks,search}
+})()
+searchQuests()
