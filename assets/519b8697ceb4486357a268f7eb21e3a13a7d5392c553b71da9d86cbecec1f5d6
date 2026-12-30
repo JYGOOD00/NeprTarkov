@@ -1,0 +1,260 @@
+'use strict'
+const api=window.DeskNative,requests=new Map
+let revoked=false,whyOffline=''
+let nextId=0,generation=0,polling=false,running=false
+function send(path,body){
+ if(!api||!paired||revoked)return Promise.reject(Error('PC를 연결해 주세요.'))
+ return new Promise((resolve,reject)=>{
+  const id=String(++nextId),timeout=setTimeout(()=>{requests.delete(id);reject(Error('PC 응답이 없어요. 같은 네트워크인지 확인하세요.'))},13000)
+  requests.set(id,{resolve,reject,timeout,generation})
+  api.request(id,body?'POST':'GET',path,body?JSON.stringify(body):'')
+ })
+}
+window.nativeReply=(id,status,body)=>{
+ const r=requests.get(String(id));if(!r)return
+ clearTimeout(r.timeout);requests.delete(String(id))
+ if(generation!==r.generation)return r.reject(Error('연결이 변경되었습니다.'))
+ try{
+  if(status===401){if(!revoked){revoked=true;whyOffline='PC에서 새 QR로 다시 연결해 주세요.';pc=false;setup();render()}return r.reject(Error(whyOffline))}
+  const reply=JSON.parse(body)
+  if(status>=200&&status<300&&!reply.error)r.resolve(reply)
+  else r.reject(Error(reply.error||'PC 연결을 확인하세요.'))
+ }catch{r.reject(Error(revoked?'PC에서 새 QR로 다시 연결해 주세요.':'PC 응답을 확인하지 못했어요.'))}
+}
+function setup(){
+ const standalone=!paired||revoked
+ $('pairTitle').textContent=standalone?'NeprTarkov':'연결된 PC'
+ show('phoneEntry',standalone)
+ $('scan').classList.toggle('primary',!standalone)
+ $('hint').textContent=paired?'등록된 PC · '+host+'  /  다른 PC의 QR 코드를 스캔하면 연결을 바꿀 수 있어요.':'휴대폰을 PC와 같은 공유기의 Wi-Fi에 연결하세요. PC 연결창에 표시된 QR 코드를 스캔해 주세요.'
+ $('pairError').textContent=whyOffline;$('scan').disabled=false;$('connect').disabled=false
+ show('forget',paired)
+ $('later').textContent=paired?'돌아가기':'연결 없이 지도와 시세 보기'
+ if(!$('pairing').open)$('pairing').showModal()
+}
+$('link').onclick=$('config').onclick=$('rewardSetup').onclick=setup
+$('close').onclick=$('later').onclick=()=>$('pairing').close()
+$('pairing').onclose=()=>{$('qr').value='';$('manual').open=false}
+// Android starts the check on launch. A manual check also allows metered downloads.
+let first=true,prevPos=null,offerUpdate=()=>{}
+if(typeof api?.updateStatus==='function'&&typeof api?.checkUpdates==='function'){
+ const check=$('checkUpdates'),apply=$('applyUpdates'),hint=$('updateHint'),automatic=hint.textContent
+ const canApply=typeof api.applyUpdates==='function'
+ const prompt=$('updatePrompt'),now=$('updateNow')
+ let waiting='',offered='',applying=false
+ offerUpdate=()=>{
+  if(!waiting||waiting===offered||first||document.hidden||applying||prompt.open)return
+  if($('confirm').open||$('targetViewer').open)return
+  prompt.showModal()
+  offered=waiting
+ }
+ for(const id of ['confirm','targetViewer'])$(id).addEventListener('close',offerUpdate)
+ document.addEventListener('visibilitychange',offerUpdate)
+ $('updateLater').onclick=()=>prompt.close()
+ window.nativeUpdate=state=>{
+  const {version,message,ready,busy}=state||{}
+  const current=typeof version==='string'&&version.trim()?'v'+version.trim():''
+  const target=typeof message==='string'?message.match(/^v\d+\.\d+\.\d+\b/)?.[0]:''
+  $('contentVersion').textContent=current
+  $('updateMessage').textContent=typeof message==='string'?message.trim():''
+  hint.textContent=ready===true?'다음에 앱을 열면 새 콘텐츠가 적용돼요.':automatic
+  check.disabled=apply.disabled=now.disabled=busy===true||applying
+  check.textContent=busy===true?'확인 중':'확인'
+  show('applyUpdates',ready===true&&canApply)
+  show('contentUpdates',true)
+  // Only the host can assert that the signed download finished. The label is display-only.
+  waiting=ready===true&&busy!==true&&canApply?(target||'새 버전'):''
+  if(!waiting){if(prompt.open)prompt.close();return}
+  $('updateFrom').textContent=current
+  $('updateTo').textContent=waiting
+  offerUpdate()
+ }
+ const request=method=>{
+  check.disabled=apply.disabled=now.disabled=true
+  try{api[method]()}catch{
+   check.disabled=apply.disabled=now.disabled=applying=false
+   $('updateMessage').textContent=method==='applyUpdates'?'다음에 앱을 열면 적용돼요.':'업데이트 상태를 확인할 수 없어요.'
+   if(method==='applyUpdates')toast($('updateMessage').textContent)
+   show('contentUpdates',true)
+  }
+ }
+ check.onclick=()=>request('checkUpdates')
+ now.onclick=apply.onclick=()=>{
+  if(!waiting||applying)return
+  applying=true
+  if(prompt.open)prompt.close()
+  request('applyUpdates')
+ }
+ request('updateStatus')
+}
+$('scan').onclick=()=>{if(api)api.scan();else $('pairError').textContent='설치된 안드로이드 앱에서 스캔하세요.'}
+$('connect').onclick=()=>{
+ const qr=$('qr').value.trim()
+ if(!api||!/^td1:[0-9.]{7,15}:\d{1,5}:[a-f0-9]{64}:[a-zA-Z0-9_-]{43}$/.test(qr))return $('pairError').textContent='PC에 표시된 연결 문자열 전체를 입력하세요.'
+ $('qr').value='';$('connect').disabled=true;$('scan').disabled=true;$('pairError').textContent='연결 확인 중…';api.pair(qr)
+}
+$('forget').onclick=()=>ask('이 휴대폰 연결을 해제할까요?','이 기기에서 연결 정보를 지웁니다. 다시 연결하려면 PC의 새 QR 코드가 필요해요.',()=>api?.forget())
+window.nativeState=st=>{
+ const prev=paired
+ paired=!!st.paired;host=st.host||''
+ if(!paired||host!==prevHost||!st.error&&$('pairing').open){
+   generation++;pc=false;revoked=false;whyOffline='';s={};rewards={};preview=null;prevPos=null;manualPin=null;selectedExit=-1;questUI.reset();prevHost=host
+ }
+ if(st.error){setup();$('pairError').textContent=st.error}
+ else if(paired){$('pairing').close();pollState();pollReward();if(!prev&&!first)toast('PC 연결을 등록했어요.')}
+ else if(first&&!getPref('entered'))setup()
+ else if(prev){$('pairing').close();toast('이 기기에서 연결을 해제했어요.')}
+ first=false;render();offerUpdate()
+}
+let prevHost=''
+function render(){
+ $('dot').className=pc?'online':paired?'wait':''
+ $('connection').textContent=online()?s.game?'게임 연결':'가이드 연결':pc?'PC 연결됨':revoked?'다시 등록':paired?'재연결 중':'PC 연결'
+ html('deskStatus',info(online()?(s.game?'게임 실행 중 · ':'가이드 열림 · ')+(s.mapName||region.name):pc?'PC 연결됨 · 가이드를 열어 주세요.':'같은 공유기에 연결된 PC를 등록하세요.'))
+ $('message').textContent=online()?s.status||'가이드와 연결되어 있어요.':pc?'가이드가 열리면 최신 상태가 표시됩니다.':paired?whyOffline||'PC 연결 프로그램과 네트워크를 확인하세요.':'연결 대기 중'
+ refreshMap();refreshTasks();refreshPrices();renderRewards()
+}
+async function pollState(){
+ if(!paired||revoked||polling||document.hidden)return
+ polling=true
+ try{
+  const next=await send('/state'),prior=s
+  s=next;pc=true;whyOffline=''
+  if(online()&&next.pos&&(!prevPos||next.pos.age<prevPos.age||next.pos.u!==prevPos.u||next.pos.v!==prevPos.v)){
+   questUI.onLocate();fitAll()
+   if(prevPos||prior.online)go('map')
+  }
+  prevPos=online()?next.pos:null
+  if(online()&&prior.online&&((next.item&&next.item.id!==prior.item?.id)||(next.choices?.length&&!prior.choices?.length))){preview=null;go('prices');$('prices').scrollTop=0}
+  if(online()&&prior.online&&next.status!==prior.status&&next.status&&page==='map')toast(next.status)
+ }catch(e){pc=false;s={};prevPos=null;whyOffline=e.message;}
+ finally{polling=false;render()}
+}
+async function command(cmd,value){
+ if(!paired||revoked)return setup()
+ if(!pc)return toast('PC 연결을 확인하세요.')
+ if(!online()&&cmd!=='start')return toast('PC 조작 탭에서 가이드를 열어 주세요.')
+ if(busy)return
+ if(cmd==='item'||cmd==='worth'){preview=null;go('prices');$('prices').scrollTop=0}
+ try{
+  busy=true
+  const reply=await send('/command',{cmd,value})
+  if(!reply.ok)throw Error('요청을 확인하지 못했어요.')
+  if(cmd==='locate')go('map')
+  if(cmd==='locate'||cmd==='worth')toast(cmd==='locate'?'PC에 위치 캡처를 요청했어요.':'아이템 인식을 요청했어요.')
+  else toast('PC에 요청을 보냈어요.')
+  setTimeout(pollState,350)
+ }catch(e){toast(e.message)}finally{busy=false}
+}
+function result(row){
+ if(!row)return ''
+ const status={pending:'확인 중',success:'완료',none:row.action==='inventory'||row.action==='drops'?'인벤토리 확인':'대상 없음',error:'오류',action:'직접 확인 필요'}[row.state]||'결과 확인'
+ const progress=Number.isFinite(row.progress)?Math.max(0,Math.min(100,row.progress)):null
+ return '<b class="'+(row.state==='success'?'green':row.state==='error'?'error':'')+'">'+esc([row.code,status].filter(Boolean).join(' · '))+'</b>'+
+ (progress==null?'':'<progress max="100" value="'+progress+'"></progress><strong>'+progress+'%</strong>')+
+ (Number.isInteger(row.claimed)?'<div>수령 확인 · '+row.claimed+'개</div>':'')+'<p>'+esc(row.message)+'</p>'+label(fmt(row.time))
+}
+let submitting=false
+function renderRewards(){
+ const ok=pc&&rewards.connected
+ const sub=ok?'PC 브라우저 확장 연결됨':pc?'PC의 보상 확장 프로그램을 연결하세요.':paired?'PC 연결을 확인하세요.':'PC 가이드를 연결하면 PC 계정의 보상도 관리할 수 있어요.'
+ $('rewardConnection').textContent=sub
+ let d=rewards.drops,p=rewards.promo
+ html('dropStatus',pc&&d?result(d):label('타르코프 보상만 확인하고 수령합니다.'))
+ html('promoStatus',pc&&p?result(p):'')
+ html('history',pc&&rewards.history?.length?rewards.history.map(h=>'<div class="line">'+esc(h.code)+label(h.message)+label(fmt(h.time))+'</div>').join(''):info(pc?'기록된 코드가 없습니다.':'PC에 연결하면 기록을 볼 수 있습니다.'))
+ for(const id of ['inventory','claim','redeem'])$(id).disabled=!ok||submitting
+}
+async function pollReward(){
+ if(!paired||revoked||running||document.hidden)return
+ running=true
+ try{rewards=await send('/rewards')}catch{rewards={}}
+ finally{running=false;renderRewards()}
+}
+async function reward(action,code){
+ if(submitting)return
+ submitting=true;renderRewards()
+ try{
+  let r=await send('/reward',{action,code})
+  if(!r.ok)throw Error('요청을 확인하지 못했어요.')
+  if(code)$('code').value=''
+  toast('PC 브라우저에 요청했어요. 결과를 기다려 주세요.')
+  await pollReward()
+ }catch(e){toast(e.message)}finally{submitting=false;renderRewards()}
+}
+$('inventory').onclick=()=>reward('inventory')
+$('claim').onclick=()=>ask('타르코프 드롭스를 받을까요?','PC에서 로그인한 Twitch 계정으로 수령 가능한 무료 타르코프 보상만 요청합니다.',()=>reward('drops'))
+$('redeem').onclick=()=>{
+ const code=$('code').value.trim().toUpperCase()
+ if(!/^[A-Z0-9][A-Z0-9_-]{1,63}$/.test(code))return toast('무료 공개 코드를 확인하세요.')
+ ask('코드를 등록할까요?',code+' · PC의 타르코프 계정으로 한 번만 등록을 요청합니다.',()=>reward('promo',code))
+}
+$('stream').onclick=()=>api?.openExternal('https://www.twitch.tv/directory/category/escape-from-tarkov?filter=drops')
+$('twitch').onclick=()=>api?.openExternal('https://www.twitch.tv/drops/inventory')
+$('promoWeb').onclick=()=>api?.openExternal('promo')
+function getPref(k){try{return localStorage.getItem(k)||''}catch{return ''}}
+function setPref(k,v){try{localStorage.setItem(k,v)}catch{}}
+$('later').addEventListener('click',()=>setPref('entered','1'))
+const validChannel=s=>/^[a-zA-Z0-9_]{3,25}$/.test(s)&&!/^(accounts?|activate|auth.*|broadcast|checkout|creatorcamp|dashboard|directory|downloads?|drops|embed|friends|inventory|jobs|login|logout|manage|moderator|oauth.*|partners|payments?|prime|privacy|products|register|search|security|settings|signup|store|subscriptions?|support|team|tos|turbo|user|users|videos|wallet|watch|whispers)$/i.test(s)
+const savedChannel=getPref('channel')
+$('streamer').value=validChannel(savedChannel)?savedChannel:''
+$('autoClaim').checked=getPref('phoneAutoClaim')==='1'
+$('backgroundWatch').checked=getPref('phoneBackground')!=='0'
+$('backgroundWatch').onchange=()=>setPref('phoneBackground',$('backgroundWatch').checked?'1':'0')
+$('autoClaim').onchange=()=>setPref('phoneAutoClaim',$('autoClaim').checked?'1':'0')
+$('streamer').oninput=()=>{
+ $('streamer').removeAttribute('aria-invalid')
+ $('channelError').textContent=''
+}
+$('watch').onclick=()=>{
+ const channel=$('streamer').value.trim().toLowerCase()
+ if(channel&&!validChannel(channel)){
+  $('streamer').setAttribute('aria-invalid','true')
+  $('channelError').textContent='Twitch 채널 아이디만 입력하세요. 영문, 숫자, 밑줄 3~25자를 쓰거나 비워 두세요.'
+  $('streamer').focus()
+  return
+ }
+ if(!api?.startDrops)return toast('휴대폰 시청을 지원하는 안드로이드 앱에서 이용하세요.')
+ $('streamer').blur()
+ $('streamer').value=channel
+ setPref('channel',channel)
+ api.startDrops(channel,$('autoClaim').checked,$('backgroundWatch').checked)
+}
+for(const [id,choice] of [['googleBrowser','login'],['browserBag','inventory'],['recoverBrowser','recover']]){
+ $(id).onclick=()=>{
+  if(!api?.twitchBrowser)return toast('최신 NeprTarkov 앱에서 열어 주세요.')
+  api.twitchBrowser(choice)
+ }
+}
+$('phoneInventory').onclick=()=>{
+ if(!api?.dropsInventory)return toast('안드로이드 앱에서 드롭스 보관함을 열어 주세요.')
+ api.dropsInventory()
+}
+window.phoneDropsState=state=>{
+ const {message,updated,progress,received}=state||{}
+ const hasProgress=Number.isFinite(progress)&&progress>=0&&progress<=100
+ const hasCount=Number.isSafeInteger(received)&&received>=0
+ const hasTime=Number.isFinite(updated)&&updated>0&&Number.isFinite(+new Date(updated))
+ $('phoneUpdated').textContent=hasTime?fmt(updated):''
+ $('phoneMessage').textContent=typeof message==='string'?message.trim():''
+ $('phoneProgressText').textContent=hasProgress?'진행률 '+progress+'%':''
+ $('phoneReceived').textContent=hasCount?'수령 확인 '+received+'개':''
+ if(hasProgress)$('phoneProgress').value=progress
+ show('phoneProgress',hasProgress)
+ show('phoneStatus',!!$('phoneMessage').textContent||hasProgress||hasCount)
+}
+function refreshPhoneDrops(){api?.dropsStatus?.()}
+document.querySelector('nav [data-go="rewards"]').addEventListener('click',refreshPhoneDrops)
+$('openPhoneDrops').onclick=()=>{
+ setPref('entered','1')
+ $('pairing').close()
+ go('rewards')
+ $('rewards').scrollTop=0
+ refreshPhoneDrops()
+}
+render()
+if(api)api.status();else window.nativeState({paired:false})
+let count=0
+setInterval(()=>{count++;if(pc||count%3===0)pollState();if(count%(page==='rewards'?3:20)===0)pollReward()},1000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(page==='rewards')refreshPhoneDrops();pollState();pollReward()}})
+
