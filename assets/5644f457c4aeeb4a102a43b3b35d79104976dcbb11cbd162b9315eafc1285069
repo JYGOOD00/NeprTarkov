@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1215">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';img-src 'self' data:;style-src 'self' 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>NeprTarkov</title><link rel="stylesheet" href="ui.css"></head>
+<body>
+<header><button class="brand" data-go="map"><i data-i="scope"></i>NeprTarkov<sub>PvE</sub></button><button id="link" aria-haspopup="dialog"><b id="dot"></b><span id="connection">PC 연결</span></button><button id="settingsBtn" aria-label="설정" aria-haspopup="dialog" aria-controls="settings"><i data-i="gear"></i></button></header>
+<main>
+<section id="map">
+<div class="mapStage">
+<div class="titlebar"><div class="mapName"><select aria-label="지도 선택" id="maps"></select><strong id="place"></strong><i data-i="down"></i><small id="subtitle"></small></div><select id="floor" aria-label="지도 층"></select></div>
+<div id="viewport">
+<div id="chart"><img alt="지역 지도" draggable="false" id="terrain"><div id="markers"></div></div>
+<div id="mapMsg"></div>
+<div id="position">위치 미조회</div>
+<button id="lens" hidden aria-label="부분 확대 배율 변경"><img alt="" id="magnified"><i class="pointer"></i><b></b></button>
+<div class="tools"><button aria-label="지도 확대" id="plus">＋</button><button aria-label="지도 축소" id="minus">－</button><button aria-label="전체 지도" id="fit"><i data-i="fit"></i></button></div>
+<div id="legend"></div>
+</div>
+<div class="actionpair"><button class="primary" data-cmd="locate"><i data-i="scope"></i>내 위치</button><button id="scanPrice"><i data-i="scan"></i>가격 읽기</button></div>
+</div>
+<div class="mapAside"><div class="segments"><button id="questTab" class="on">진행 임무</button><button id="exitTab">탈출구</button><button id="lensZoom">확대 3×</button></div><div id="brief"></div></div>
+</section>
+<section id="tasks" class="page" hidden>
+<div class="eyebrow">QUEST LOG</div><h1>퀘스트</h1>
+<div class="topline"><h3>진행 중 <b id="qCount"></b></h3><button data-cmd="mission">PC 임무 탭 <i data-i="arrow"></i></button></div>
+<div id="active"></div>
+<h3>퀘스트 사전</h3><input id="qsearch" type="search" placeholder="퀘스트 · 목표 · 물건 · 지역 검색" aria-label="퀘스트 검색">
+<div id="qresults"></div><button id="moreQ" class="wide">더 보기</button></section>
+<section id="prices" class="page" hidden>
+<div class="eyebrow">LOOT CHECK</div><h1>아이템 가치</h1>
+<button data-cmd="worth" class="wide primary"><i data-i="scan"></i>PC 커서 아래 아이템 읽기</button>
+<div id="worth"></div>
+<h3>아이템 검색</h3><input id="search" type="search" placeholder="한글 · 영어 · 약칭" aria-label="아이템 검색">
+<div id="priceList"></div>
+<h3>은신처 재료</h3><div id="hideout"></div>
+</section>
+<section id="rewards" class="page" hidden>
+<div class="eyebrow">REWARDS</div><h1>보상 센터</h1>
+<article id="phoneWatch" aria-labelledby="phoneTitle">
+<div class="rewardTitle"><i data-i="twitch"></i><h2 id="phoneTitle">휴대폰 자동 시청</h2><span>PC 없이</span></div>
+<p>자동 시청에는 Twitch 아이디와 비밀번호가 필요해요.</p>
+<details class="loginHelp"><summary>Google로 가입했다면</summary>
+<p>Google 로그인은 휴대폰 브라우저에서만 사용할 수 있어요. 브라우저에서 로그인해도 NeprTarkov에는 연결되지 않아요.</p>
+<button id="googleBrowser" class="wide">브라우저에서 Twitch 로그인</button>
+<button id="browserBag" class="wide">브라우저에서 드롭스 보관함 열기</button>
+<p>NeprTarkov에서 자동 시청하려면 기존 Twitch 계정의 비밀번호로 로그인하세요. 비밀번호가 없다면 계정 복구를 이용하세요. Google 비밀번호는 입력하지 마세요.</p>
+<button id="recoverBrowser" class="wide">Twitch 계정 복구</button>
+</details>
+<label class="channelLabel" for="streamer">우선 시청할 채널 <small>선택 사항</small></label>
+<div class="channelField"><span aria-hidden="true">@</span><input id="streamer" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="done" placeholder="비워 두면 자동 선택" aria-describedby="channelError"></div>
+<div id="channelError" class="error" role="alert"></div>
+<label class="auto"><input type="checkbox" id="autoClaim" autocomplete="off"><span>타르코프 드롭스 자동 수령<small>시청 조건을 채운 무료 보상만 받아요.</small></span></label>
+<label class="auto"><input type="checkbox" id="backgroundWatch" autocomplete="off" checked><span>화면을 꺼도 계속 시청<small>연결이 끊기면 알리고 인터넷이 돌아오면 다시 시작해요.</small></span></label>
+<button id="watch" class="wide primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4L20 12L6 20Z"/></svg>자동 시청 시작</button>
+<button id="phoneInventory" class="wide"><i data-i="gift"></i>내 드롭스 보관함</button>
+<p class="watchNote">알림을 허용하고 ‘시청 중’을 확인한 뒤 화면을 끄세요. 모바일 데이터도 사용해요. 알림의 ‘종료’로 멈출 수 있어요.</p>
+<details class="watchHelp"><summary>드롭스 확인 주기와 수령 방법</summary>
+<p>기본 2시간마다 보관함을 확인해요. 시청 화면 상단에서 주기를 바꾸거나 바로 확인할 수 있어요. 완료 후에는 한국 시간 자정까지 대기해요.</p>
+<p>비공식 기능이에요. Twitch는 자동 접근을 제한할 수 있어요. PC 자동 수령과 함께 사용하지 마세요.</p>
+<p>자동 수령을 끄면 보관함에서 직접 받으세요. 채널과 자동 수령 설정은 이 기기에 저장돼요.</p>
+</details>
+<div id="phoneStatus" role="status" hidden>
+<div class="topline"><b>최근 확인</b><small id="phoneUpdated"></small></div>
+<p id="phoneMessage"></p>
+<div class="topline"><span id="phoneProgressText" class="green"></span><span id="phoneReceived"></span></div>
+<progress id="phoneProgress" max="100" aria-label="최근 드롭스 진행률"></progress>
+</div>
+</article>
+<div class="topline" id="desktopRewards"><h3><i data-i="pc"></i>PC 연동 보상</h3><button id="rewardSetup">연결 설정 <i data-i="settings"></i></button></div>
+<div id="rewardConnection"></div>
+<article>
+<div class="rewardTitle"><i data-i="twitch"></i><h2>PC 트위치 드롭스</h2></div><div id="dropStatus"></div>
+<div class="row"><button id="inventory">진행 확인</button><button id="claim" class="primary">보상 수령</button></div>
+<p>설정에서 PC 자동 시청과 수령을 관리할 수 있어요. 같은 Twitch 계정은 한 기기에서만 시청하세요.</p>
+</article>
+<article><div class="rewardTitle"><i data-i="ticket"></i><h2>리딤코드</h2></div>
+<p>PC에 로그인한 타르코프 계정으로 무료 보상 코드를 등록합니다.</p>
+<div class="codeRow"><input type="text" id="code" placeholder="코드 입력" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" aria-label="무료 리딤코드"><button id="redeem" class="primary">등록</button></div>
+<div id="promoStatus"></div>
+<button class="wide plain" id="promoWeb">휴대폰에서 공식 등록 페이지 열기 <i data-i="arrow"></i></button></article>
+<h3>리딤코드 기록</h3><div id="history"></div><p>웹 등록 후 게임 내 메시지에서 지급 여부를 확인하세요.</p>
+<details><summary>Twitch 외부 링크</summary><div class="row links"><button id="stream">참여 방송 <i data-i="arrow"></i></button><button id="twitch">내 인벤토리 <i data-i="arrow"></i></button></div></details>
+</section>
+<section id="remote" class="page" hidden><div class="eyebrow">PC CONTROL</div><h1>PC 조작</h1>
+<div id="deskStatus"></div><div id="buttons"></div>
+<h3>수신 상태</h3><div id="message" class="info"></div><button id="config" class="wide"><i data-i="settings"></i>기기 연결 설정</button>
+<p>위치는 마지막 게임 캡처 좌표를 기준으로 표시합니다. 자동 추적은 지원하지 않습니다.</p>
+<p>지도 · Shebuka / Tarkov.dev 커뮤니티<br>층별 SVG 수정 · CC BY-NC-SA 4.0<br>아이템·퀘스트 · Tarkov.dev PvE <span id="stamp"></span></p></section></main>
+<nav><button data-go="map" class="on"><i data-i="map"></i>지도</button><button data-go="tasks"><i data-i="tasks"></i>퀘스트</button><button data-go="prices"><i data-i="box"></i>시세</button><button data-go="rewards"><i data-i="gift"></i>보상</button><button data-go="remote"><i data-i="pc"></i>PC 조작</button></nav>
+<dialog id="targetViewer" aria-labelledby="targetTitle">
+<div class="qViewerBar"><span id="targetTitle"></span><button aria-label="닫기" id="targetClose"><i data-i="close"></i></button></div>
+<div id="targetFrame"></div>
+<div class="qViewerCopy"><strong id="targetCaption"></strong><small id="targetCredit"></small></div>
+<div class="qPager"><button id="targetPrev" aria-label="이전 이미지">‹</button><span id="targetCount"></span><button id="targetNext" aria-label="다음 이미지">›</button></div>
+</dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+<div class="settingsBar"><h1 id="settingsTitle">설정</h1><button id="settingsClose" aria-label="설정 닫기" autofocus><i data-i="close"></i></button></div>
+<div class="settingsBody" id="settingsBodyScroll">
+<h2>계정과 연결</h2>
+<div class="settingsGroup">
+<button class="settingsAccount" id="settingsTwitch"><i data-i="twitch"></i><span><b>Twitch</b><small id="settingsTwitchStatus">앱에서 로그인 확인</small></span><strong>보관함</strong><i data-i="next"></i></button>
+<button class="settingsAccount" id="settingsBsg"><i data-i="scope"></i><span><b>BSG 계정</b><small>공식 사이트에서 로그인 확인</small></span><strong>등록 페이지</strong><i data-i="arrow"></i></button>
+<button class="settingsAccount" id="settingsPair" aria-haspopup="dialog"><i data-i="pc"></i><span><b>PC 가이드</b><small id="settingsPairStatus">PC 미연결</small></span><strong id="settingsPairAction">연결</strong><i data-i="next"></i></button>
+</div>
+<details class="settingsHelp"><summary>Twitch와 BSG 계정 연동 확인 방법</summary>
+<p>위의 보관함에서 타르코프 보상을 열어 계정 연결 안내를 확인하세요. BSG 계정은 공식 사이트의 프로필에서 확인할 수 있어요.</p>
+<p>앱은 계정명과 로그인 상태를 직접 확인할 수 없어요. 휴대폰 앱과 브라우저, PC는 각각 로그인해야 해요.</p></details>
+<div class="settingsHeading"><h2>휴대폰</h2><button id="settingsPhoneStart">시청 설정 열기 <i data-i="next"></i></button></div>
+<div class="settingsGroup">
+<label class="settingsSwitch"><span>드롭스 자동 수령</span><input type="checkbox" role="switch" autocomplete="off" id="settingsAutoClaim"></label>
+<label class="settingsSwitch"><span>화면을 꺼도 계속 시청</span><input type="checkbox" role="switch" autocomplete="off" id="settingsBackground"></label>
+</div>
+<p id="settingsPhoneHint">다음에 휴대폰에서 시청을 시작할 때 적용돼요.</p>
+<h2>연결된 PC</h2>
+<div class="settingsGroup">
+<label class="settingsSwitch"><span>드롭스 자동 시청·수령</span><input type="checkbox" role="switch" autocomplete="off" id="settingsPcDrops" aria-describedby="settingsPcStatus" disabled></label>
+<label class="settingsSwitch"><span>무료 리딤코드 자동 등록</span><input type="checkbox" role="switch" autocomplete="off" id="settingsPcPromo" aria-describedby="settingsPcStatus" disabled></label>
+</div>
+<p id="settingsPcStatus" role="status">PC를 연결하면 자동 수령을 설정할 수 있어요.</p>
+<p id="settingsFeedback" role="status"></p>
+<div id="settingsUpdates"><p id="settingsNoUpdates" hidden>이 앱에서는 콘텐츠 업데이트를 확인할 수 없어요.</p></div>
+<small id="settingsAppVersion" hidden></small>
+</div></dialog>
+<dialog id="pairing" aria-labelledby="pairTitle">
+<div class="hero"><button id="close" aria-label="닫기"><i data-i="close"></i></button><div class="badge"><i data-i="scope"></i></div></div>
+<div class="dcontent"><div class="eyebrow">TARKOV &nbsp; / &nbsp; PvE</div><h1 id="pairTitle">NeprTarkov</h1>
+<div id="phoneEntry"><p>휴대폰만으로 트위치 드롭스를 시청하고 보상을 받을 수 있어요.</p>
+<button id="openPhoneDrops" class="primary wide"><i data-i="twitch"></i>PC 없이 드롭스 시작하기</button>
+<h3>PC 가이드 연결</h3></div>
+<p id="hint"></p>
+<div id="pairCodeBox" hidden>
+<label for="pairCode">임시코드 2자리 <small>10분 안에 한 번만 사용</small></label>
+<div class="pairCodeRow">
+<input id="pairCode" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" pattern="[0-9]{2}" maxlength="20" placeholder="00" enterkeyhint="go" aria-describedby="pairCodeGuide pairError">
+<button id="pairCodeSubmit" class="primary">연결</button></div>
+<small id="pairCodeGuide">한 번이라도 틀리면 PC에서 새 코드를 만드세요.<br>PC 주소와 인증서 지문은 두 화면을 눈으로 비교해 같을 때만 승인하세요. 다음부터는 자동으로 연결돼요.</small>
+<details id="pairHostMore"><summary>PC를 찾을 수 없다면</summary>
+<label for="pairHost">PC의 내부 IP 주소 <small>선택 사항</small></label>
+<input id="pairHost" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="15" placeholder="예) 192.168.0.10" enterkeyhint="go" aria-describedby="pairError">
+</details>
+</div>
+<small id="pairCodeLegacy" hidden>임시코드로 연결하려면 새 APK를 한 번 설치하세요. 지금은 QR 코드나 연결 문자열을 사용할 수 있어요.</small>
+<div id="pairError" role="alert"></div>
+<button class="primary wide" id="scan"><i data-i="qr"></i>QR 코드 스캔</button>
+<details id="manual"><summary>연결 정보 직접 입력</summary>
+<input id="qr" type="password" maxlength="180" autocomplete="off" spellcheck="false" placeholder="PC 연결 문자열 붙여넣기" aria-label="PC 연결 문자열">
+<button class="wide" id="connect">이 PC에 연결</button></details>
+<button id="forget" class="wide danger" hidden>이 휴대폰에서 연결 해제</button>
+<button id="later" class="wide plain">연결 없이 지도와 시세 보기</button>
+<div id="contentUpdates" hidden>
+<div class="updateLine">
+<div><strong>콘텐츠 업데이트</strong> <span id="contentVersion"></span>
+<p role="status" id="updateMessage"></p></div>
+<button id="checkUpdates" aria-label="콘텐츠 업데이트 확인">확인</button>
+</div>
+<small id="updateHint">데이터 요금이 없는 네트워크에서 앱을 열거나 돌아오면 자동으로 확인해요.</small>
+<button id="applyUpdates" class="wide primary" hidden>지금 적용</button>
+</div>
+</div></dialog>
+<dialog id="confirm"><div class="dcontent"><h2 id="prompt"></h2><p id="desc"></p><div class="row"><button id="cancel">취소</button><button id="yes" class="primary">확인</button></div></div></dialog>
+<dialog id="updatePrompt" aria-labelledby="updateTitle" aria-describedby="updateVersions updateCopy">
+<div class="dcontent">
+<div class="updateKicker"><i data-i="update"></i>NeprTarkov</div>
+<h2 id="updateTitle">새 업데이트가 준비됐어요</h2>
+<div id="updateVersions"><span id="updateFrom"></span><span id="updateTo"></span></div>
+<p id="updateCopy">지금 적용하면 앱 화면이 다시 열려요.<br>‘나중에’를 누르면 다음 실행 때 적용돼요.</p>
+<div id="updateActions"><button id="updateLater" autofocus>나중에</button><button class="primary" id="updateNow">지금 적용</button></div>
+</div></dialog>
+<aside id="toast" hidden role="status"></aside>
+<script src="reference.js"></script><script src="quest-atlas.js"></script><script src="main.js"></script><script src="map.js"></script><script src="mini-map.js"></script><script src="quest-data.js"></script><script src="quest-kit.js"></script><script src="quest-ui.js"></script><script src="sync.js"></script>
+</body></html>
