@@ -1,0 +1,52 @@
+.rn-panel{width:min(430px,94vw);max-width:94vw;max-height:min(690px,90dvh);margin:auto;border:1px solid #3e5b5c;border-radius:17px;overflow:hidden;background:#101d21;color:#edf6f6;padding:0;box-shadow:0 18px 78px #0008;font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif}
+.rn-panel[open]{display:flex;flex-direction:column}
+.rn-panel::backdrop{background:#02090bb5}
+.rn-panel button,.rn-target button{color:#e5f4f1;background:#1b3037;border:1px solid #385258;border-radius:8px;font:inherit;white-space:normal;cursor:pointer;min-height:35px;padding:5px 10px;margin:0}
+.rn-heading,.rn-tabs{display:flex;align-items:center;gap:5px;padding:12px 12px 9px;flex:none}
+.rn-heading strong{flex:1;font-size:17px;letter-spacing:-.5px}
+.rn-heading button{font-size:12px;min-height:35px}
+.rn-tabs{border-bottom:1px solid #294249;padding:0 12px 12px}
+.rn-tabs button{flex:1;font-size:13px}
+.rn-panel button[aria-pressed=true]{background:#184b44;color:#9ffce3;border-color:#347c6e;font-weight:700}
+.rn-panel .rn-body{overflow:auto;overscroll-behavior:contain;min-height:0;padding:14px 15px 16px;scrollbar-color:#345457 transparent}
+.rn-body h3{font-weight:700;font-size:17px;margin:0;color:#f0fcfa}
+.rn-body p{line-height:1.5;text-align:left;margin:3px 0 10px;font-size:12px;color:#9bb7bb}
+.rn-body p.rn-info,.rn-body p.rn-empty{border-radius:8px;padding:11px 13px;background:#203035;color:#c4d8da}
+.rn-body button.rn-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:12px 0;text-align:left;border:0;border-radius:0;background:none;border-top:1px solid #2f4245;font-size:14px;line-height:1.45}
+.rn-row span{min-width:0;overflow-wrap:anywhere}
+.rn-row small{display:block;font-size:12px;line-height:1.5;color:#afc9cb;padding-top:3px}
+.rn-row b{flex:none;font-size:13px;color:#84f3d2;font-variant-numeric:tabular-nums}
+.rn-panel .rn-row:active,.rn-panel .rn-row:hover{background:#173034}
+canvas.rn-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+.rn-warning,.rn-target{position:absolute;z-index:4;display:flex;align-items:center;box-sizing:border-box;left:12px;gap:4px;max-width:calc(100% - 86px);padding:6px 10px;border:1px solid #d89957;background:#291d15ed;color:#ffd39b;border-radius:9px;font-size:13px;font-weight:600;line-height:1.35}
+.rn-warning{pointer-events:none;top:12px}
+.rn-target{bottom:12px;background:#101c22f5;color:#f4dda0;border-color:#9a895e;padding:3px 4px 3px 9px}
+.rn-target span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rn-target button{font-size:19px;padding:0;width:33px;min-width:33px;min-height:33px;line-height:1}
+.rn-target[hidden],.rn-warning[hidden],.rn-overlay[hidden],.rn-target button[hidden]{display:none!important}
+#map #position{max-width:calc(100% - 96px)}
+#viewport .rn-warning{top:43px;left:9px;font-size:11px;padding:4px 7px}
+#viewport .rn-target{font-size:12px;left:9px;bottom:8px}
+#map.expandedMap #viewport .rn-warning{top:86px}
+#map.expandedMap #viewport .rn-target{bottom:64px}
+#viewport:has(.rn-target:not([hidden])) #legend{visibility:hidden}
+@media(orientation:landscape) and (min-width:540px) and (max-height:540px){
+ .rn-mobile[open]{margin:auto 10px auto auto;width:min(430px,60vw);max-height:94dvh}
+ .rn-mobile .rn-heading{padding:7px 10px}
+ .rn-mobile .rn-tabs{padding:0 10px 8px}
+ .rn-mobile .rn-body{padding-top:8px}
+ #map:not(.expandedMap){grid-template-columns:minmax(0,1fr) clamp(178px,28vw,290px);grid-template-rows:minmax(0,1fr)}
+ #map:not(.expandedMap) .mapAside{padding:0 7px}
+ #map:not(.expandedMap) .mapHeading .titlebar{padding:1px 8px;min-height:30px}
+ #map:not(.expandedMap) #mapFilters{padding-bottom:2px}
+ #map:not(.expandedMap) .tools{gap:3px;right:7px;bottom:6px}
+ #map:not(.expandedMap) .tools button{width:33px;min-height:31px}
+ #map:not(.expandedMap) #position{max-width:calc(100% - 120px);padding:4px 6px;left:6px;top:6px}
+ #map:not(.expandedMap) #viewport .rn-warning{top:36px}
+ #map.expandedMap #mapOptions{max-height:calc(100dvh - 68px);overflow-y:auto}
+ #map.expandedMap #mapSheet{margin:auto 9px auto auto;width:min(470px,65vw);height:93dvh;max-height:93dvh}
+ #map.expandedMap #mapQuick button{min-height:39px}
+ #map.expandedMap .tools button{min-height:34px}
+}
+
+#map.expandedMap #position{z-index:2;pointer-events:none}.rn-target small{color:#ffe0a4;font-size:12px;white-space:nowrap}.rn-target small:empty{display:none}.rn-target span{line-height:1.35;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}

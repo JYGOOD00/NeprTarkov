@@ -1,0 +1,25 @@
+#map .segments{gap:clamp(6px,2.4vw,15px);justify-content:space-between}
+#map .segments button{white-space:nowrap;min-width:0;min-height:41px}
+#map .segments [data-raid-open]{color:#92ecce;font-weight:700}
+#map .segments #lensZoom{margin-left:0}
+#mapQuick [data-raid-open]{color:var(--a)}
+#raidInfo,#raidAwakeNote{font-size:13px;color:#a7bcc1;padding:8px 0;margin:0}
+#raidSync{color:var(--a);font-size:12px;line-height:1.55}
+#raidSync.stale{color:#f0c785}
+@media(max-width:540px){
+ #mapQuick{gap:4px;right:6px;bottom:10px}
+ #mapQuick button i{display:none}
+ #mapQuick button{font-size:13px;min-width:0;padding-inline:clamp(5px,2.2vw,11px)}
+ #map.expandedMap .actionpair{left:6px}
+ #map.expandedMap .actionpair button{font-size:13px;padding-inline:7px}
+ #map.expandedMap .actionpair button i{display:none}
+}
+@media(max-width:358px),(orientation:landscape) and (max-width:780px){
+ #map .segments{gap:5px}
+ #map .segments button{font-size:12px}
+ #mapQuick button{padding-inline:5px;font-size:12px}
+}
+@media(orientation:landscape){#map .segments{gap:5px}#map .segments button{font-size:12px}}
+#map.expandedMap #viewport #rwChip{bottom:62px}
+#map.expandedMap #viewport:has(#rwChip:not([hidden])) .rn-target{bottom:120px}
+#map:not(.expandedMap) #viewport:has(#rwChip:not([hidden])) .rn-target{bottom:64px}

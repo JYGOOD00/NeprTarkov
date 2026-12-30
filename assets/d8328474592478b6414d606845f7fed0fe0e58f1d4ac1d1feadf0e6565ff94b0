@@ -1,0 +1,66 @@
+/* Raid planner, scoped to avoid changing existing guide and game controls. */
+#raidPlanSheet{
+ --rp-a:#78edc8;--rp-d:#a4b8c1;--rp-edge:#2c424c;
+ position:fixed;inset:0;margin:auto;box-sizing:border-box;padding:0;overflow:hidden;
+ width:min(620px,calc(100vw - 24px));max-width:none;
+ height:min(810px,calc(100vh - 34px));height:min(810px,calc(100dvh - 34px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+ max-height:none;background:#0d181f;color:#eff6f7;border:1px solid #39505b;border-radius:20px;
+ text-align:left;font:15px/1.48 system-ui,"Malgun Gothic",sans-serif;letter-spacing:-.015em;
+ box-shadow:0 18px 90px #02080aa8;color-scheme:dark
+}
+#raidPlanSheet[open]{display:flex;flex-direction:column}
+#raidPlanSheet::backdrop{background:#030b10ba;backdrop-filter:blur(4px)}
+#raidPlanSheet *{box-sizing:border-box;overflow-wrap:anywhere}
+#raidPlanSheet .rpHead,#raidPlanSheet .rpSplit,#raidPlanSheet .rpTabs,#raidPlanSheet .rpFilter,#raidPlanSheet .rpActions,#raidPlanSheet .rpOptions{display:flex;align-items:center;gap:8px}
+#raidPlanSheet .rpHead,#raidPlanSheet .rpSplit{justify-content:space-between}
+#raidPlanSheet .rpHead{padding:18px 19px 12px}
+#raidPlanSheet h2,#raidPlanSheet h3{color:inherit;margin:0;padding:0;line-height:1.35;text-align:left}
+#raidPlanSheet h2{font-size:22px;letter-spacing:-.04em}
+#raidPlanSheet h3{font-size:17px;margin:20px 0 9px}
+#raidPlanSheet h3 span,#raidPlanSheet #rpArea,#raidPlanSheet #rpCheckCount{color:var(--rp-a);font-weight:750}
+#raidPlanSheet small,#raidPlanSheet .rpNote{display:block;color:var(--rp-d);font-size:13px;line-height:1.53;margin:4px 0 0}
+#raidPlanSheet #rpArea{font-size:13px;margin:0 0 3px}
+#raidPlanSheet button{font:inherit;font-size:13px;line-height:1.35;font-weight:650;letter-spacing:inherit;cursor:pointer;height:auto;min-width:0;max-width:100%;padding:7px 11px;margin:0;background:#21343d;color:#d0e0e7;border-radius:10px;border:1px solid transparent;min-height:40px;white-space:normal}
+#raidPlanSheet button:focus-visible,#raidPlanSheet input:focus-visible,#raidPlanSheet summary:focus-visible{outline:2px solid var(--rp-a);outline-offset:1px}
+#raidPlanSheet button:hover{border-color:#63878e}
+#raidPlanSheet button:active{filter:brightness(1.18)}
+#raidPlanSheet .rpX{font-size:25px;line-height:1;padding:0;width:41px;border-radius:50%}
+#raidPlanSheet .rpTabs{padding:0 17px 14px;border-bottom:1px solid var(--rp-edge)}
+#raidPlanSheet .rpTabs button{font-size:15px;flex:1;min-height:44px}
+#raidPlanSheet .rpTabs [aria-pressed=true]{background:var(--rp-a);color:#0c2c27}
+#raidPlanSheet #rpContent{overflow-y:auto;min-height:0;flex:1;padding:14px 17px 24px;overscroll-behavior:contain;outline:none;scrollbar-color:#395961 transparent}
+#raidPlanSheet .rpFilter{flex-wrap:wrap;gap:6px;margin:0 0 9px}
+#raidPlanSheet .rpFilter button{padding:6px 10px;border-radius:18px;min-height:36px}
+#raidPlanSheet .rpFilter [aria-pressed=true]{color:var(--rp-a);background:#153a34;border-color:#447c70}
+#raidPlanSheet .rpCard,#raidPlanSheet details{padding:13px 14px;border-radius:13px;border:1px solid var(--rp-edge);background:#14232c;margin:10px 0 0}
+#raidPlanSheet .rpCard b{color:#f3f8fa;display:block;line-height:1.4;font-size:15px}
+#raidPlanSheet .rpSplit strong{flex-shrink:0;font-size:13px}
+#raidPlanSheet .rpSplit button{flex-shrink:0}
+#raidPlanSheet .rpQty{margin-top:6px;color:#c7d9df;font-size:14px;font-variant-numeric:tabular-nums}
+#raidPlanSheet .rpActions,#raidPlanSheet .rpOptions{margin-top:10px;flex-wrap:wrap;gap:7px}
+#raidPlanSheet .rpMap,#raidPlanSheet .rpTag{background:#153c34;color:var(--rp-a)}
+#raidPlanSheet .rpTag{font-size:12px;border-radius:8px;padding:6px 9px}
+#raidPlanSheet .rpPrice{color:#ffda9b;background:#392f25}
+#raidPlanSheet .short{color:#ffada2}
+#raidPlanSheet .uncertain{color:#ffda9b}
+#raidPlanSheet .met{color:var(--rp-a)}
+#raidPlanSheet .rpCheck label{display:flex;align-items:flex-start;gap:10px;margin:0;padding:1px 0;cursor:pointer}
+#raidPlanSheet .rpCheck input{appearance:auto;display:block;flex:0 0 21px;min-height:0;width:21px;height:21px;margin:1px 0 0;border:none;accent-color:var(--rp-a);cursor:pointer}
+#raidPlanSheet .rpCheck:has(input:checked){border-color:#337866;background:#102d29}
+#raidPlanSheet .rpCheck input:checked+span b{color:var(--rp-a)}
+#raidPlanSheet details summary{cursor:pointer;color:#dbebef;font-weight:650}
+#raidPlanSheet details .rpCard{background:#0d1b23}
+@media(max-width:480px){
+ #raidPlanSheet{width:calc(100vw - 12px);height:calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));border-radius:16px}
+ #raidPlanSheet .rpHead{padding:13px 15px 10px}
+ #raidPlanSheet .rpTabs{padding:0 12px 11px}
+ #raidPlanSheet #rpContent{padding:12px 12px 22px}
+ #raidPlanSheet .rpCard,#raidPlanSheet details{padding:12px}
+}
+@media(max-height:500px){
+ #raidPlanSheet{height:calc(100dvh - 10px)}
+ #raidPlanSheet .rpHead{padding:5px 14px}
+ #raidPlanSheet .rpHead>div{display:flex;align-items:center;gap:10px}
+ #raidPlanSheet h2{font-size:18px}
+ #raidPlanSheet .rpTabs{padding-bottom:5px}
+}

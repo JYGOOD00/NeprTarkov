@@ -1,0 +1,126 @@
+// Keep only verified game progress on this device. Never persist the bridge, position or account.
+;(()=>{
+ 'use strict'
+ const cacheKey='nepr.raid.progress.v1'
+ const pref=(key,def='')=>{try{return localStorage.getItem(key)??def}catch{return def}}
+ const write=(key,value)=>{try{localStorage.setItem(key,value);return true}catch{return false}}
+ const catalog=new Set(ref.items.map(i=>i.id)),stationIndex=new Map(window.EFT_HIDEOUT.stations.map(h=>[h.id,h]))
+ const book=new Map(window.QuestAtlas.tasks.map(t=>[t.id,t]))
+ const int=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max
+ const arr=v=>Array.isArray(v)?v:[]
+ let saved=null,lastWrite=0,lastBody='',lastMinute=-1
+ function progress(v,updated){
+  if(!int(updated,1577836800000,Date.now()+300000)||!Array.isArray(v?.held)||!Array.isArray(v?.hideout))return null
+  const out={updated,held:[],hideout:[],quests:[]}
+  for(const [field,limit] of [['held',1000],['hideout',40]]){
+   const seen=new Set
+   for(const row of v[field].slice(0,limit)){
+    if(!row||seen.has(row.id))continue
+    const {id,source,at,level,count,fir}=row
+    if(source!=='manual'&&(source!=='scan'||!int(at,1577836800000,Date.now()+300000)))continue
+    const entry={id,source}
+    if(source==='scan')entry.at=at
+    if(field==='held'){
+     if(!catalog.has(id)||!int(count,0,999999999)||source==='scan'&&!int(count,1,9999))continue
+     entry.count=count
+     if(int(fir,0,count))entry.fir=fir
+    }else{
+     const h=stationIndex.get(id)
+     if(!h||!(level===0&&source==='manual'||h.lv.some(l=>l.level===level)))continue
+     entry.level=level
+    }
+    seen.add(id);out[field].push(entry)
+   }
+  }
+  for(const row of arr(v.quests).slice(0,80)){
+   const t=book.get(row?.id)
+   if(!t||!Array.isArray(row.objectiveIds))continue
+   const objectiveIds=t.objectives.filter(o=>o.id&&row.objectiveIds.includes(o.id)).map(o=>o.id)
+   out.quests.push({id:t.id,objectiveIds})
+  }
+  return out
+ }
+ function offline(v){
+  return v&&{...v,offline:true,quests:v.quests.map(q=>({...q,name:book.get(q.id)?.name,area:'최근 PC 기록'}))}
+ }
+ function clear(){
+  saved=null;lastBody='';lastWrite=0;lastMinute=-1
+  try{localStorage.removeItem(cacheKey)}catch{}
+ }
+ const enabled=()=>pref('keepRaidProgress','1')==='1'
+ function connect(restore){
+  if(!restore||!enabled()){clear();return}
+  try{const v=JSON.parse(pref(cacheKey));saved=offline(progress(v,v?.updated))}catch{clear()}
+ }
+ function receive(next){
+  if(!next?.online)return
+  const now=Date.now()
+  lastMinute=now
+  if(!enabled())return
+  const p=progress(next,now)
+  if(!p){clear();return}
+  const body=JSON.stringify([p.hideout,p.held,p.quests])
+  saved=offline(p)
+  if(lastBody!==body||now-lastWrite>30000){
+   if(write(cacheKey,JSON.stringify(p))){lastBody=body;lastWrite=now}
+  }
+ }
+ window.raidProgress=()=>online()?s:paired&&enabled()?saved:null
+ function status(){
+  const time=online()?lastMinute:saved?.updated
+  const at=time>0?fmt(time):''
+  const text=online()?'PC 연결 · '+(at?'동기화 '+at:'수신 중'):at?'오프라인 · '+at+' 기록':paired?'PC 자료 대기':'PC 미연결'
+  const bar=$('raidSync')
+  bar.textContent=text
+  bar.classList.toggle('stale',!online())
+  if($('settings').open||$('raidInfo').textContent!==text)$('raidInfo').textContent=text
+  window.raidPlan?.refresh?.()
+ }
+ window.RaidLink={clear,receive,connect,status}
+ for(const key of ['raidAutoFull','keepRaidProgress','raidAwake']){
+  const el=$(key)
+  el.checked=pref(key,key==='raidAwake'?'0':'1')==='1'
+  el.onchange=()=>{
+   if(!write(key,el.checked?'1':'0'))toast('기기에 설정을 저장하지 못했어요.')
+   if(key==='keepRaidProgress'){
+    if(!el.checked)clear();else if(online())receive(s)
+    render()
+   }
+   if(key==='raidAwake')wake()
+  }
+ }
+ let heldLock=null,requesting=false
+ const wants=()=>$('raidAwake').checked&&!document.hidden
+ const note=$('raidAwakeNote'),native=window.DeskNative
+ async function wake(){
+  if(typeof native?.keepAwake==='function'){
+   native.keepAwake(wants());note.textContent='가이드가 앞에 있는 동안에만 적용돼요.';return
+  }
+  if(!navigator.wakeLock?.request){
+   $('raidAwake').disabled=true;$('raidAwake').checked=false
+   note.textContent='이 기기에서는 화면 유지에 앱 본체 1.5.9 이상이 필요해요.';return
+  }
+  if(!wants()){
+   const old=heldLock;heldLock=null
+   if(old)await old.release().catch(()=>{})
+   return
+  }
+  if(requesting||heldLock)return
+  requesting=true
+  try{
+   const lock=await navigator.wakeLock.request('screen')
+   if(!wants()){await lock.release();return}
+   heldLock=lock
+   lock.addEventListener('release',()=>{if(heldLock===lock)heldLock=null},{once:true})
+   note.textContent='가이드가 앞에 있는 동안에만 적용돼요.'
+  }catch{note.textContent='기기가 화면 유지 요청을 거부했어요. 앱 본체 1.5.9에서 다시 시도하세요.'}
+  finally{requesting=false}
+ }
+ document.addEventListener('visibilitychange',wake)
+ window.addEventListener('pageshow',wake)
+ window.addEventListener('pagehide',()=>{if(heldLock)heldLock.release().catch(()=>{});native?.keepAwake?.(false)})
+ wake()
+ for(const el of document.querySelectorAll('[data-raid-open]')){
+  el.onclick=()=>el.dataset.raidOpen==='nav'?window.raidNav.open():window.raidPlan.open(el.dataset.raidOpen)
+ }
+})()
