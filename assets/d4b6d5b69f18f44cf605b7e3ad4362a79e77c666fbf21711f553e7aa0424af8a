@@ -1,0 +1,306 @@
+// Evaluate the actual Twitch media element. Never infer playback from a service or a timer.
+(() => {
+  'use strict';
+  if (typeof window.pocketStream === 'function') return;
+
+  const official = url => url.origin === 'https://www.twitch.tv' || url.origin === 'https://m.twitch.tv';
+  const path = url => official(url) ? url.pathname.replace(/\/+$/, '').toLowerCase() : '';
+  const GAME = '/directory/category/escape-from-tarkov';
+  const isGame = route => route === GAME || route === '/directory/game/escape%20from%20tarkov';
+  const RESERVED = new Set(('about activate bits browse channel channels clip clips collections creator dashboard directory downloads drops embed events following friends gifts inventory jobs login logout messages moderator p partners popout prime products search settings signup store subscriptions teams turbo video videos wallet watch').split(' '));
+  function slug(url) {
+    const name = path(url).match(/^\/([a-z0-9_]{1,25})$/)?.[1];
+    return name && !RESERVED.has(name) ? name : '';
+  }
+
+  const OTHER = 'aside,nav,[role="complementary"],[role="navigation"],#side-nav,#live-page-chat,.chat-room,[data-a-target="right-column-chat-bar"],[data-a-target="side-nav"],[data-a-target*="recommend" i],[data-test-selector*="recommend" i]';
+  const CARD = 'article,[data-a-target="tw-tower-card"],[data-target="directory-game__card_container"],[data-a-target="preview-card"],.preview-card,.tw-tower-card';
+  const PREVIEW = CARD + ',[data-a-target^="preview-card"],.video-preview,[data-a-target="clips-player"],[data-a-target="mini-player"],.video-player--mini';
+  const GAME_LINK = 'a[href*="/directory/category/" i],a[href*="/directory/game/" i]';
+  const TAG = 'a[href*="/directory/all/tags/" i],button[data-a-target*="tag"],[data-test-selector*="tag"],[data-a-target="tw-tag"],.tw-tag,.tw-tag__text,button[aria-label*="DropsEnabled" i]';
+  const LIVE = '[data-a-target="live-indicator"],[data-a-target="preview-card-live-indicator"],[data-a-target="animated-channel-viewers-count"],[data-a-target="preview-card-viewers"],[data-test-selector="live-indicator"],.tw-channel-status-text-indicator--live,.live-time';
+  const OFFLINE = '[data-a-target="offline-channel"],[data-a-target="offline-indicator"],[data-a-target="offline-player"],[data-test-selector="offline-channel"],.channel-status-info--offline,.tw-channel-status-text-indicator--offline';
+  const INFO = '#live-channel-stream-information,[data-a-target="stream-info"],[data-test-selector="stream-info"],[data-a-target="channel-info"],[data-test-selector="channel-info"],.channel-info-content,[data-target="channel-info-content"]';
+  const PLAYER = '[data-a-target="video-player"],[data-test-selector="video-player__container"],#channel-player,.video-player,.video-player__container,.persistent-player';
+  const AD = '[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"],[data-test-selector="ad-banner-default-text"],[data-a-target="ad-countdown"],.ad-showing';
+  const ERROR = '[data-a-target="player-overlay-error"],[data-a-target="content-overlay-error"],[data-a-target="player-error-message"],[data-a-target="player-error"],[data-test-selector="player-error-message"],.player-error-message';
+  const GATE = '[data-a-target*="gate-overlay"],[data-a-target="player-overlay-mature"],[role="dialog"],iframe[src*="captcha" i],[data-a-target="consent-banner"]';
+  const LOGIN = '[data-a-target="player-overlay-login"],[data-a-target="login-overlay"],[data-a-target="login-button"],[data-test-selector="login-button"]';
+
+  function shown(el) {
+    if (el.closest('[hidden],[inert]') || !el.getClientRects().length) return false;
+    if (el.checkVisibility) return el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true});
+    for (let node = el; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.visibility !== 'visible' || css.opacity === '0') return false;
+    }
+    return true;
+  }
+  const all = (root, selector) => root ? [...root.querySelectorAll(selector)].filter(el => !el.closest(OTHER) && shown(el)) : [];
+  const first = (root, selector) => all(root, selector)[0];
+  const active = (root, selector) => all(root, selector).find(el => !el.closest(PREVIEW));
+  const present = selector => [...document.querySelectorAll(selector)].some(shown);
+  const label = el => (el.getAttribute('aria-label') || el.innerText || '').trim();
+  const isDrops = tag => {
+    const link = tag.closest('a[href]');
+    if (link) return path(link) === '/directory/all/tags/dropsenabled';
+    return [label(tag), tag.innerText].some(value =>
+      /^(?:(?:태그|tag)[,:]?\s*)?(?:drops\s*enabled|드롭스?\s*활성화(?:됨)?)$/i.test(value?.trim()));
+  };
+  function status(root, live) {
+    const match = live ? /^(?:live|생방송|방송 중)$/i : /^(?:offline|오프라인)$/i;
+    const suffix = live ? /\s(?:is live|생방송|방송 중)$/i : /\s(?:is offline|오프라인)$/i;
+    return first(root, live ? LIVE : OFFLINE) ||
+      all(root, '[role="status"],[data-a-target*="indicator"],.tw-channel-status-text-indicator,span').some(el => match.test(label(el))) ||
+      all(root, 'a[aria-label]').some(el => suffix.test(label(el)));
+  }
+  const main = () => first(document, 'main,[role="main"]') || document.body;
+
+  function directory() {
+    const channels = new Set();
+    const root = main();
+    for (const card of all(root, CARD)) {
+      // A nested preview may omit the surrounding card's category or status.
+      if (card.parentElement?.closest(CARD) || /\barena\b|아레나/i.test(card.innerText)) continue;
+      if (!all(card, TAG).some(isDrops) || status(card, false)) continue;
+      if (all(card, GAME_LINK).some(a => !isGame(path(a)))) continue;
+      const links = all(card, 'a[href]');
+      if (links.some(a => !official(a) || /^\/(?:[^/]+\/)?(?:videos?|clips?)(?:\/|$)/.test(path(a)))) continue;
+      const names = new Set(links.map(slug).filter(Boolean));
+      if (names.size !== 1) continue;
+      const [channel] = names;
+      const thumb = all(card, 'img[src*="live_user_" i],img[srcset*="live_user_" i]').some(img =>
+        slug(img.closest('a[href]') || location) === channel &&
+        (img.currentSrc || img.src).toLowerCase().startsWith('https://static-cdn.jtvnw.net/previews-ttv/live_user_' + channel + '-'));
+      if (thumb || status(card, true)) channels.add(channel);
+    }
+    if (channels.size) return {state:'ready', channels:[...channels], message:'드롭스 참여 방송을 찾았습니다.'};
+    const empty = first(root, '[data-a-target="no-results"],[data-test-selector="empty-state"],.tw-empty-state');
+    return {state:empty ? 'ready' : 'loading', channels:[], message:empty ? '표시된 참여 방송이 없습니다.' : '드롭스 참여 방송을 찾는 중입니다.'};
+  }
+
+  // The video must occupy a visible part of the viewport. Twitch controls can
+  // sit on top of it. A different panel covering the player is not playback.
+  function onScreen(video) {
+    const r = video.getBoundingClientRect();
+    const left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
+    const top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
+    if (right - left < 64 || bottom - top < 36) return false;
+    const front = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    return front === video || !!video.closest(PLAYER)?.contains(front);
+  }
+
+  // Keep the single start attempt across Activity polls, including reinjection.
+  let session = {};
+  function playback(channel, start, result, background) {
+    if (channel !== session.channel) session = {channel};
+    const root = main();
+    if (active(document, AD)) return result('ad', 'Twitch 광고가 끝날 때까지 기다립니다.');
+    if (active(root, OFFLINE)) return result('offline', '방송이 종료됐습니다.');
+    if (active(document, ERROR)) return result('error', 'Twitch 재생 오류가 표시됐습니다.');
+    const game = active(root, GAME_LINK);
+    const info = active(root, INFO) || game?.closest('section,header,[role="region"],.channel-info') || game?.parentElement;
+    const wait = () => result('loading', '생방송과 드롭스 표시를 확인하는 중입니다.');
+    if (!info) return wait();
+    const owners = all(info, 'a[href]').map(slug).filter(Boolean);
+    if (owners.length && !owners.includes(channel)) return wait();
+    if (status(info, false)) return result('offline', '현재 오프라인입니다.');
+    const games = all(info, GAME_LINK).filter(a => !a.closest(PREVIEW));
+    if (!games.length) return wait();
+    if (games.some(a => !isGame(path(a)))) return result('wrong', 'Escape from Tarkov 방송이 아닙니다.');
+    const tags = all(info, TAG).filter(tag => !tag.closest(PREVIEW));
+    if (!tags.length) return wait();
+    if (!tags.some(isDrops)) return result('wrong', 'DropsEnabled 태그를 확인할 수 없습니다.');
+    const videos = all(document, 'video').filter(v => !v.closest(PREVIEW) && (v.closest(PLAYER) || root.contains(v)));
+    if (!videos.length) return wait();
+    if (videos.length !== 1 || !onScreen(videos[0])) return result('action', '방송 영상을 화면에 표시하세요.');
+    const video = videos[0];
+    if (video.error) return result('error', '영상을 재생할 수 없습니다.');
+    if (video.ended) return result('offline', '방송 영상이 끝났습니다.');
+    if (!status(info, true) && !active(root, LIVE) && video.duration !== Infinity) return wait();
+    if (video.paused) {
+      session.position = undefined;
+      if (session.pending) return wait();
+      if (!start || session.started || video.played.length) return result(background ? 'paused' : 'action', '방송이 일시정지됐습니다. 재생 버튼을 눌러 주세요.');
+      if (!video.currentSrc && !video.srcObject && !video.src && !video.querySelector('source[src]')) return wait();
+      session.started = session.pending = true;
+      const current = session;
+      const muted = video.muted;
+      function blocked() {
+        current.pending = false;
+        if (video.paused) video.muted = muted;
+      }
+      try {
+        video.muted = true;
+        video.play().then(() => { current.pending = false; }, blocked);
+      } catch { blocked(); }
+      return result('loading', '음소거로 재생을 시작합니다.');
+    }
+    session.started = true;
+    if (video.readyState < 2 || !video.videoWidth || !Number.isFinite(video.currentTime)) return wait();
+    const position = video.currentTime;
+    const advanced = session.video === video && position > session.position;
+    session.video = video;
+    session.position = position;
+    return {...(advanced ? result('playing', '타르코프 드롭스 방송 재생 중') : result('loading', '영상 재생을 확인하는 중입니다.')), position,videoHeight:video.videoHeight};
+  }
+
+  window.pocketStream = action => {
+    const find = action === 'directory' || action === 'backgroundDirectory';
+    const background = action === 'background' || action === 'backgroundDirectory';
+    const channel = slug(location);
+    const result = (state, message) => find ? {state, channels:[], message} : {state, channel, message};
+    if (window !== top || !official(location) || (!background && document.visibilityState !== 'visible'))
+      return result('action', 'Twitch 화면을 열어 주세요.');
+    if (!document.body) return result('loading', 'Twitch를 여는 중입니다.');
+    if (path(location) === '/login' || present(LOGIN) ||
+        [...document.querySelectorAll('button,[role="button"],a[href*="/login"]')].some(el => /^(?:로그인|log in|sign in)$/i.test(label(el)) && shown(el)))
+      return result('login', 'Twitch에서 로그인해 주세요.');
+    if (present(GATE)) return result('action', 'Twitch 화면의 안내를 확인해 주세요.');
+    if (find && path(location) === GAME) return directory();
+    if (channel && (action === 'watch' || action === 'inspect' || action === 'background' || action === 'resume'))
+      return playback(channel, action !== 'inspect', result, background || action === 'resume');
+    return result('action', '타르코프 방송 또는 참여 방송 목록을 열어 주세요.');
+  };
+})();
+
+;
+// Only the current live player's settings, never site preferences or recommendation cards.
+(() => {
+  'use strict';
+  const token=Symbol.for('nepr.quality.menu');
+  const players='[data-a-target="video-player"],[data-test-selector="video-player__container"],#channel-player,.video-player,.video-player__container,.persistent-player';
+  const excluded='aside,nav,form,a,[inert],[hidden],[aria-hidden=true],[aria-disabled=true],:disabled,[data-a-target="mini-player"],[data-a-target^="preview-card"]';
+  const ad='[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"],[data-a-target="ad-countdown"],.ad-showing,[role=dialog]';
+  const gear='[data-a-target="player-settings-button"],[data-test-selector="player-settings-button"],button[aria-label="설정"],button[aria-label="Settings" i]';
+  const menu='[data-a-target="player-settings-menu"]';
+  const quality='[data-a-target="player-settings-menu-item-quality"],[data-test-selector="player-settings-menu-item-quality"]';
+  const radios='[data-a-target="player-settings-submenu-quality-option"],[data-test-selector="player-settings-submenu-quality-option"],[data-a-target="player-settings-submenu-quality"] [role=menuitemradio]';
+  const shown=(e,fade=false)=>!!e && !e.closest(excluded) && e.getClientRects().length>0 &&
+    getComputedStyle(e).visibility==='visible' && (!e.checkVisibility || e.checkVisibility({checkOpacity:!fade,checkVisibilityCSS:true}));
+  function parse(row) {
+    if(row.querySelector('input:disabled,[aria-disabled="true"]'))return null;
+    const s=(row.innerText||row.getAttribute('aria-label')||row.querySelector('input')?.getAttribute('aria-label')||'').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\s+/g,' ').trim();
+    // "Auto (480p)" and audio-only are not fixed video renditions.
+    const m=s.match(/^(\d{2,4})\s*p(?:\s*(\d{1,3})(?:\.\d+)?\s*(?:fps)?)?(?:\s*(?:\((?:source|원본|소스|original|원본 화질)\)|source|원본|소스))?(?:\s*(?:·|-)?\s*([\d.,]+)\s*([km])bps)?$/i);
+    if(!m||+m[1]<64||+m[1]>8640)return null;
+    const rate=m[3]?Number(m[3].replace(',','.'))*(m[4].toLowerCase()==='m'?1000:1):Infinity;
+    return {el:row,px:+m[1],fps:Number(m[2]||30),rate};
+  }
+  window.pocketQuality = op => {
+    const skip={state:'skip'};
+    if(window!==top || !['https://www.twitch.tv','https://m.twitch.tv'].includes(location.origin) ||
+       !/^\/[a-z0-9_]{1,25}\/?$/i.test(location.pathname))return skip;
+    const eligible=v=>!v.paused&&!v.ended&&v.getClientRects().length&&
+      !v.closest('aside,nav,[hidden],[inert],[data-a-target^="preview-card"],[data-a-target="mini-player"]')&&
+      (!v.checkVisibility||v.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}));
+    const videos=[...document.querySelectorAll('video')].filter(eligible);
+    const txn=document[token];
+    if(op==='close')delete document[token];
+    if(videos.length!==1)return {state:'skip',reason:'video'};
+    const v=videos[0];
+    const root=v.closest(players)||v.closest('main,[role=main]');
+    if(!root||[...document.querySelectorAll(ad)].some(x=>shown(x)&&
+       (!x.matches('[role=dialog]')||x.closest(players))))return {state:'skip',reason:'player'};
+    // Twitch can mount controls in a sibling of the video and the settings menu in a
+    // portal. Only the unique gear and a player-specific menu opened in this request
+    // are eligible. Explicitly ignore chat controls and unrelated radio groups.
+    const list=(scope,q,fade=false)=>[...scope.querySelectorAll(q)].filter(e=>shown(e,fade)&&
+      !e.closest('[role=complementary],#live-page-chat,.chat-room,[data-a-target="right-column-chat-bar"]'));
+    const gears=[...document.querySelectorAll(gear)].map(e=>e.matches('button,[role=button]')?e:e.querySelector('button,[role=button]'));
+    const control=[...new Set(gears)].filter(e=>e&&!e.closest('aside,nav,form,a,[disabled],[hidden],[inert],[aria-disabled=true],#live-page-chat,.chat-room,[role=complementary]')&&
+      (e.closest(players)||e.closest('[data-a-target="player-settings-button"],[data-test-selector="player-settings-button"]'))&&
+      (shown(e,true)||e.closest('#channel-player,[data-a-target="player-settings-button"]')));
+    const caption=e=>(e.getAttribute('aria-label')||e.innerText||'').replace(/\s+/g,' ').trim();
+    const playerMenu=e=>{
+      if(e.matches(menu))return true;
+      const heading=e.querySelector('#active-settings-menu-header');
+      const labelled=(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.innerText||'').join(' ');
+      return [heading?.innerText,e.getAttribute('aria-label'),labelled].some(t=>
+        /^(?:동영상 (?:플레이어 설정|화질)|비디오 (?:플레이어 설정|화질)|(?:video |player )?(?:player )?(?:settings|quality))$/i.test((t||'').trim()))||
+        !!e.querySelector(quality+','+radios);
+    };
+    const panels=list(document,menu+',[role=menu]').filter(playerMenu);
+    const opened=()=>panels.length||list(root,quality+','+radios).length||control[0]?.getAttribute('aria-expanded')==='true';
+    if(op==='reveal'){
+      if(opened())return skip;
+      // Show the transient control bar. This does not start or resume playback.
+      const r=v.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height*.8;
+      const surface=document.elementFromPoint(x,y);
+      const overlay=surface?.closest(players)?surface:v;
+      const point={bubbles:true,view:window,clientX:x,clientY:y,pointerType:'mouse',isPrimary:true};
+      if(window.PointerEvent)for(const type of ['pointerover','pointermove'])overlay.dispatchEvent(new PointerEvent(type,point));
+      for(const type of ['mouseover','mousemove'])overlay.dispatchEvent(new MouseEvent(type,point));
+      return {state:'revealed'};
+    }
+    if(op==='open'){
+      if(control.length!==1||opened())return {state:'skip',reason:opened()?'busy':control.length?'multiple':gears.length?'scope':'gear'};
+      document[token]={root,v,path:location.pathname,at:performance.now(),phase:'open'};
+      control[0].click();return {state:'opened'};
+    }
+    if(!txn||txn.v!==v||txn.root!==root||txn.path!==location.pathname||performance.now()-txn.at>15000)return skip;
+    if(op==='close'){
+      if(control.length===1&&opened())control[0].click();
+      return {state:'closed'};
+    }
+    if(panels.length>1&&panels.some(p=>!p.contains(panels[0])&&!panels[0].contains(p)))return skip;
+    const scope=panels[0]||root;
+    if(op==='menu'&&txn.phase==='open'){
+      let buttons=list(scope,quality);
+      if(!buttons.length&&panels.length)buttons=list(scope,'[role=menuitem],button').filter(b=>
+        /^(?:화질|동영상 화질|(?:video )?quality)(?:\s|$|자동|auto|\d)/i.test(caption(b)));
+      if(buttons.length!==1)return skip;
+      txn.phase='menu';buttons[0].click();return {state:'menu'};
+    }
+    if(op!=='select'||txn.phase!=='menu')return skip;
+    txn.phase='selected';
+    const opts=list(scope,radios+(panels.length?', [role=menuitemradio]':''));
+    const rows=opts.filter(e=>!opts.some(parent=>parent!==e&&parent.contains(e)))
+      .map(parse).filter(Boolean).sort((a,b)=>a.px-b.px || a.rate-b.rate || a.fps-b.fps);
+    if(!rows.length)return skip;
+    const {el,px}=rows[0];
+    if(!el.matches('[aria-checked=true],input:checked')&&!el.querySelector('input:checked,[aria-checked=true]')){
+      const label=el.querySelector('label');
+      const linked=label?.control;
+      if(linked&&(!el.contains(linked)||!linked.matches('input[type=radio]')))return skip;
+      const target=linked?label:el.querySelector('input[type=radio]')||el;
+      target.click();
+    }
+    // Requested quality is only a hint. The host observes the actual video height later.
+    return {state:'requested',px};
+  };
+})();
+
+;
+// APK 6/7 call the two-argument player and cannot orchestrate a settings menu.
+// Newer hosts handle selection natively. Keep one bounded attempt per interval,
+// even when the signed script is evaluated again on the same page.
+(() => {
+  'use strict';
+  const stream=window.pocketStream;
+  if(typeof stream!=='function'||stream.handlesLegacyQuality)return;
+  let next=0,tries=0,wanted=0,channel='';
+  const step=op=>{try{return window.pocketQuality(op)||{};}catch{return {};}};
+  const legacy=(action,target,native)=>{
+    const result=stream(action,target);
+    if(native===true||result.state!=='playing'||!['background','watch','resume'].includes(action))return result;
+    if(channel!==result.channel){channel=result.channel;tries=next=wanted=0;}
+    if(wanted&&result.videoHeight>0&&result.videoHeight<=wanted){tries=0;return result;}
+    if(performance.now()<next)return result;
+    next=performance.now()+(++tries<3?120000:7200000);
+    if(step('reveal').state==='revealed')setTimeout(()=>{
+      if(step('open').state!=='opened')return;
+      setTimeout(()=>{
+      if(step('menu').state!=='menu'){step('close');return;}
+      setTimeout(()=>{
+        const chosen=step('select');
+        if(chosen.state==='requested')wanted=chosen.px;
+        setTimeout(()=>step('close'),400);
+      },600);
+      },600);
+    },500);
+    return result;
+  };
+  legacy.handlesLegacyQuality=true;
+  window.pocketStream=legacy;
+})();
