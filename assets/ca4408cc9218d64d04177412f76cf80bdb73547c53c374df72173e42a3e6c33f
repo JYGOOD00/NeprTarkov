@@ -1,0 +1,137 @@
+/* Raid planner, scoped to avoid changing existing guide and game controls. */
+#raidPlanSheet{
+ --rp-a:#78edc8;--rp-d:#a4b8c1;--rp-edge:#2c424c;
+ position:fixed;inset:0;margin:auto;box-sizing:border-box;padding:0;overflow:hidden;
+ width:min(620px,calc(100vw - 24px));max-width:none;
+ height:min(810px,calc(100vh - 34px));height:min(810px,calc(100dvh - 34px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+ max-height:none;background:#0d181f;color:#eff6f7;border:1px solid #39505b;border-radius:20px;
+ text-align:left;font:15px/1.48 system-ui,"Malgun Gothic",sans-serif;letter-spacing:-.015em;
+ box-shadow:0 18px 90px #02080aa8;color-scheme:dark
+}
+#raidPlanSheet[open]{display:flex;flex-direction:column}
+#raidPlanSheet::backdrop{background:#030b10ba;backdrop-filter:blur(4px)}
+#raidPlanSheet *{box-sizing:border-box;overflow-wrap:anywhere}
+#raidPlanSheet .rpHead,#raidPlanSheet .rpSplit,#raidPlanSheet .rpTabs,#raidPlanSheet .rpFilter,#raidPlanSheet .rpActions,#raidPlanSheet .rpOptions{display:flex;align-items:center;gap:8px}
+#raidPlanSheet .rpHead,#raidPlanSheet .rpSplit{justify-content:space-between}
+#raidPlanSheet .rpHead{padding:18px 19px 12px}
+#raidPlanSheet h2,#raidPlanSheet h3{color:inherit;margin:0;padding:0;line-height:1.35;text-align:left}
+#raidPlanSheet h2{font-size:22px;letter-spacing:-.04em}
+#raidPlanSheet h3{font-size:17px;margin:20px 0 9px}
+#raidPlanSheet h3 span,#raidPlanSheet #rpArea,#raidPlanSheet #rpCheckCount{color:var(--rp-a);font-weight:750}
+#raidPlanSheet small,#raidPlanSheet .rpNote{display:block;color:var(--rp-d);font-size:13px;line-height:1.53;margin:4px 0 0}
+#raidPlanSheet #rpArea{font-size:13px;margin:0 0 3px}
+#raidPlanSheet button{font:inherit;font-size:13px;line-height:1.35;font-weight:650;letter-spacing:inherit;cursor:pointer;height:auto;min-width:0;max-width:100%;padding:7px 11px;margin:0;background:#21343d;color:#d0e0e7;border-radius:10px;border:1px solid transparent;min-height:40px;white-space:normal}
+#raidPlanSheet button:focus-visible,#raidPlanSheet input:focus-visible,#raidPlanSheet summary:focus-visible{outline:2px solid var(--rp-a);outline-offset:1px}
+#raidPlanSheet button:hover{border-color:#63878e}
+#raidPlanSheet button:active{filter:brightness(1.18)}
+#raidPlanSheet .rpX{font-size:25px;line-height:1;padding:0;width:41px;border-radius:50%}
+#raidPlanSheet .rpTabs{padding:0 17px 14px;border-bottom:1px solid var(--rp-edge)}
+#raidPlanSheet .rpTabs button{font-size:15px;flex:1;min-height:44px}
+#raidPlanSheet .rpTabs [aria-pressed=true]{background:var(--rp-a);color:#0c2c27}
+#raidPlanSheet #rpContent{overflow-y:auto;min-height:0;flex:1;padding:14px 17px 24px;overscroll-behavior:contain;outline:none;scrollbar-color:#395961 transparent}
+#raidPlanSheet .rpFilter{flex-wrap:wrap;gap:6px;margin:0 0 9px}
+#raidPlanSheet .rpFilter button{padding:6px 10px;border-radius:18px;min-height:36px}
+#raidPlanSheet .rpFilter [aria-pressed=true]{color:var(--rp-a);background:#153a34;border-color:#447c70}
+#raidPlanSheet .rpCard,#raidPlanSheet details{padding:13px 14px;border-radius:13px;border:1px solid var(--rp-edge);background:#14232c;margin:10px 0 0}
+#raidPlanSheet .rpCard b{color:#f3f8fa;display:block;line-height:1.4;font-size:15px}
+#raidPlanSheet .rpSplit strong{flex-shrink:0;font-size:13px}
+#raidPlanSheet .rpSplit button{flex-shrink:0}
+#raidPlanSheet .rpQty{margin-top:6px;color:#c7d9df;font-size:14px;font-variant-numeric:tabular-nums}
+#raidPlanSheet .rpActions,#raidPlanSheet .rpOptions{margin-top:10px;flex-wrap:wrap;gap:7px}
+#raidPlanSheet .rpMap,#raidPlanSheet .rpTag{background:#153c34;color:var(--rp-a)}
+#raidPlanSheet .rpTag{font-size:12px;border-radius:8px;padding:6px 9px}
+#raidPlanSheet .rpPrice{color:#ffda9b;background:#392f25}
+#raidPlanSheet .short{color:#ffada2}
+#raidPlanSheet .uncertain{color:#ffda9b}
+#raidPlanSheet .met{color:var(--rp-a)}
+#raidPlanSheet .rpCheck label{display:flex;align-items:flex-start;gap:10px;margin:0;padding:1px 0;cursor:pointer}
+#raidPlanSheet .rpCheck input{appearance:auto;display:block;flex:0 0 21px;min-height:0;width:21px;height:21px;margin:1px 0 0;border:none;accent-color:var(--rp-a);cursor:pointer}
+#raidPlanSheet .rpCheck:has(input:checked){border-color:#337866;background:#102d29}
+#raidPlanSheet .rpCheck input:checked+span b{color:var(--rp-a)}
+#raidPlanSheet details summary{cursor:pointer;color:#dbebef;font-weight:650}
+#raidPlanSheet details .rpCard{background:#0d1b23}
+@media(max-width:480px){
+ #raidPlanSheet{width:calc(100vw - 12px);height:calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));border-radius:16px}
+ #raidPlanSheet .rpHead{padding:13px 15px 10px}
+ #raidPlanSheet .rpTabs{padding:0 12px 11px}
+ #raidPlanSheet #rpContent{padding:12px 12px 22px}
+ #raidPlanSheet .rpCard,#raidPlanSheet details{padding:12px}
+}
+@media(max-height:500px){
+ #raidPlanSheet{height:calc(100dvh - 10px)}
+ #raidPlanSheet .rpHead{padding:5px 14px}
+ #raidPlanSheet .rpHead>div{display:flex;align-items:center;gap:10px}
+ #raidPlanSheet h2{font-size:18px}
+ #raidPlanSheet .rpTabs{padding-bottom:5px}
+}
+
+
+#raidPlanSheet{width:min(710px,calc(100vw - 12px));--q:#ffd88e;--h:#79e4c2;--c:#92c8ff;--base:#12232b}
+#raidPlanSheet .rpTabs button{padding-inline:3px;white-space:nowrap;font-size:14px}
+#raidPlanSheet #rpContent{min-width:0;overflow-x:hidden}
+#raidPlanSheet .mxSearch{margin:10px 0;display:flex;align-items:center;gap:5px}
+#raidPlanSheet .mxSearch input{width:auto;flex:1;background:#101f27;border:1px solid #354b55;padding:9px 13px;margin:0;color:#e9f6f8;font:inherit;font-size:14px;min-width:0;border-radius:10px}
+#raidPlanSheet .mxSearch input::-webkit-search-cancel-button{display:none}
+#raidPlanSheet .mxClear{min-height:36px;padding:2px 12px;font-size:20px}
+#raidPlanSheet .mxTop,#raidPlanSheet .mxLine,#raidPlanSheet .mxRun,#raidPlanSheet .mxInput{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#raidPlanSheet .mxTop{margin-block:6px;flex-wrap:wrap}
+#raidPlanSheet .mxCraft,#raidPlanSheet .mxPlus{color:var(--c);background:#1c344b}
+#raidPlanSheet .mxLevel{color:var(--h);background:#163833}
+#raidPlanSheet .mxLine{padding:6px 0;border-bottom:1px solid #233842;font-size:13px}
+#raidPlanSheet .mxLine b,#raidPlanSheet .mxLine button{white-space:nowrap;flex-shrink:0}
+#raidPlanSheet .mxLine i{font-style:normal;color:#ffd88e;font-weight:700}
+#raidPlanSheet .mxGrid{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,14%) 15%;align-items:center;text-align:left;min-width:0;gap:0}
+#raidPlanSheet .mxHead{font-size:13px;color:#bdcbd0;padding:9px 6px;background:#172933;border-bottom:1px solid #3d5059;position:sticky;top:-14px;z-index:1;margin-top:10px}
+#raidPlanSheet .mxHead .rNum{font-size:13px}
+#raidPlanSheet .rNum{font-variant-numeric:tabular-nums;text-align:center;font-weight:750;font-size:16px;line-height:1.4;letter-spacing:-.03em;white-space:nowrap}
+#raidPlanSheet .rNum.sm{font-size:12px;white-space:normal;overflow-wrap:anywhere}
+#raidPlanSheet .q{color:var(--q)}
+#raidPlanSheet .h{color:var(--h)}
+#raidPlanSheet .c{color:var(--c)}
+#raidPlanSheet .tot{color:white;border-left:1px solid #38505a}
+#raidPlanSheet .quiet{opacity:.68}
+#raidPlanSheet .mxRow{padding:0;margin:0;border:0;border-bottom:1px solid #293e48;border-radius:0;background:#101e26;scroll-margin-top:40px}
+#raidPlanSheet .mxRow:nth-child(even){background:#13252e}
+#raidPlanSheet .mxRow summary.mxGrid{padding:11px 6px;list-style:none}
+#raidPlanSheet .mxRow summary.mxGrid::-webkit-details-marker{display:none}
+#raidPlanSheet .mxRow[open]>summary{background:#203742}
+#raidPlanSheet .mxName{min-width:0}
+#raidPlanSheet .mxName b{font-size:14px;line-height:1.35;color:#f1f7f9}
+#raidPlanSheet .mxName small{font-size:12px;font-weight:450;line-height:1.35;margin-top:4px;color:#aec4ce}
+#raidPlanSheet .mxName em{font-weight:650;font-style:normal}
+#raidPlanSheet .mxMore{padding:10px 13px 14px;background:#0e1b22}
+#raidPlanSheet .mxMore h4{font-size:14px;font-weight:bold;margin:11px 0 0}
+#raidPlanSheet .mxRecipe{padding:13px 12px;margin-top:9px;border:1px solid #2c414a;background:#13242d;border-radius:12px}
+#raidPlanSheet .mxRecipe.chosen{border-color:#477269;background:#142c2d}
+#raidPlanSheet .mxRecipe .rpSplit>b,#raidPlanSheet .mxRecipe .rpSplit>div:first-child{min-width:0}
+#raidPlanSheet .mxRecipe .mxRun{flex:none}
+#raidPlanSheet .mxRecipe .mxRun b{min-width:19px;text-align:center}
+#raidPlanSheet .mxRecipe details{padding:8px 0 0;background:none;border:0;border-top:1px solid #324852;border-radius:0}
+#raidPlanSheet .mxRecipe summary{font-size:13px;font-weight:400;color:#cfdee4}
+#raidPlanSheet .mxStations{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px 10px;padding:6px 0}
+#raidPlanSheet .mxStations label,#raidPlanSheet .mxStations div{display:flex;align-items:center;justify-content:space-between;margin:0;padding:4px 0;gap:6px;color:#dce9ec;font-size:14px;border-bottom:1px solid #2c444a}
+#raidPlanSheet .mxStations select,#raidPlanSheet .mxInput input{font:inherit;width:100px;color:#fcfeff;background:#223842;border:1px solid #3b5965;border-radius:7px;padding:6px}
+#raidPlanSheet .mxInput{font-size:13px;flex-wrap:wrap;margin-top:10px}
+#raidPlanSheet .rpNote{font-size:12px;line-height:1.5}
+@media(max-width:480px){
+ #raidPlanSheet #rpContent{padding:10px 9px 20px}
+ #raidPlanSheet .mxHead{top:-10px}
+ #raidPlanSheet .rpTabs{gap:5px;padding:0 9px 8px}
+ #raidPlanSheet .rpTabs button{font-size:13px;min-height:38px}
+ #raidPlanSheet .rpFilter button,#raidPlanSheet .mxTop button{padding:6px 8px;font-size:12px}
+ #raidPlanSheet .rpFilter{gap:4px}
+ #raidPlanSheet .mxGrid{grid-template-columns:minmax(0,1fr) 14% 15% 13% 16%}
+ #raidPlanSheet .mxHead .rNum,#raidPlanSheet .mxHead{font-size:12px}
+ #raidPlanSheet .mxName b{font-size:13px}
+ #raidPlanSheet .mxName small{font-size:11.5px}
+ #raidPlanSheet .rNum{font-size:14px}
+ #raidPlanSheet .rNum.sm{font-size:11.5px}
+ #raidPlanSheet .mxRecipe .mxRun button{padding-inline:9px}
+ #raidPlanSheet .mxRecipe .rpSplit{font-size:14px}
+}
+
+#raidPlanSheet .mxRow>summary.mxGrid:after{display:none;content:none}
+#raidPlanSheet .mxName b:after{content:" ›";font-size:12px;color:#8bafb6}
+#raidPlanSheet .mxRow[open] .mxName b:after{content:" ⌄"}
+#raidPlanSheet .mxRow[open] .mxName small{color:#b6cbcf}
+@media(max-width:380px){#raidPlanSheet .mxHead .rNum{font-size:11px}#raidPlanSheet .mxRun button{font-size:12px}#raidPlanSheet .mxGrid{grid-template-columns:minmax(0,1fr) 15% 16% 13% 16%}}

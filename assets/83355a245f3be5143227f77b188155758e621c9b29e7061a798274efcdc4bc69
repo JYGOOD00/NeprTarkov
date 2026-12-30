@@ -1,0 +1,141 @@
+'use strict'
+const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const icons={
+gear:'M9.5 4L10 2H14L14.5 4L16 4.7L18 4L20.5 6.5L19.7 8.5L20.4 10L22 10.5V14L20 14.5L19.4 16L20.2 18L17.5 20.5L15.5 19.6L14 20.2L13.5 22H10L9.5 20L8 19.4L6 20.2L3.5 17.5L4.4 15.5L3.8 14L2 13.5V10L4 9.5L4.6 8L3.8 6L6.5 3.5L8.5 4.4Z M15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 0 1 15.5 12Z',
+next:'M9 5L16 12L9 19',
+update:'M12 3V15M7 10L12 15L17 10M4 15V19Q4 21 6 21H18Q20 21 20 19V15',
+scope:'M12 2V7M12 17V22M2 12H7M17 12H22M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M13 12A1 1 0 1 1 11 12A1 1 0 1 1 13 12',
+settings:'M3 7H9M15 7H21M3 17H13M19 17H21M9 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M13 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+down:'M5 9L12 16L19 9',close:'M5 5L19 19M5 19L19 5',arrow:'M6 18L18 6M7 6H18V17',
+fit:'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15',
+scan:'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15M7 12H17M9 9V15M13 9V15M16 9V15',
+qr:'M3 3H9V9H3ZM15 3H21V9H15ZM3 15H9V21H3ZM14 14H17V17H21M14 20H16M20 13V14M20 21H21',
+map:'M3 5L9 3L15 5L21 3V19L15 21L9 19L3 21ZM9 3V19M15 5V21',
+tasks:'M9 5H5V21H19V5H15M9 3H15V7H9ZM8 13L11 16L16 11',
+box:'M3 7L12 2L21 7V17L12 22L3 17ZM3 7L12 12L21 7M12 12V22M7 5L16 10',
+gift:'M3 8H21V12H3ZM5 12V21H19V12M12 8V21M12 8C-1 8 8-5 12 8C16-5 25 8 12 8',
+pc:'M3 4H21V17H3ZM12 17V21M7 21H17M3 13H21',
+twitch:'M3 2H22V15L16 21H12L8 24V21H3ZM11 7V13M16 7V13',
+ticket:'M2 5H22V9A3 3 0 0 0 22 15V19H2V15A3 3 0 0 0 2 9ZM15 6V8M15 11V13M15 16V18',
+exit:'M11 3H4V21H11M10 12H22M17 7L22 12L17 17',
+keyboard:'M2 5H22V19H2ZM6 9H7M11 9H12M16 9H17M6 12H7M11 12H12M16 12H17M8 15H16',
+ammo:'M5 21V8L8 3L11 8V21ZM14 21V8L17 3L20 8V21ZM5 10H11M14 10H20',
+med:'M8 3H16V8H21V16H16V21H8V16H3V8H8Z',
+cycle:'M4 7H21L17 3M20 17H3L7 21',home:'M2 11L12 3L22 11M5 10V21H19V10M10 21V15H14V21',
+power:'M12 2V12M6 6A9 9 0 1 0 18 6'
+}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'
+document.querySelectorAll('[data-i]').forEach(node=>node.innerHTML=icon(node.dataset.i))
+const actions=[['start','가이드 열기','power'],['locate','내 위치','scope'],['worth','가격 인식','scan'],['area','지도 확대','fit'],['mission','임무','tasks'],['cycle','탭 전환','cycle'],['loot','필요품','box'],['exit','탈출구','exit'],['hideout','은신처','home'],['keyboard','단축키','keyboard'],['ammo','탄약','ammo'],['med','치료','med']]
+$('buttons').innerHTML=actions.map(([cmd,title,i])=>'<button data-cmd="'+cmd+'">'+icon(i)+title+'</button>').join('')
+let page='map',paired=false,host='',pc=false,s={},rewards={},timer,confirmFn,qLimit=18,preview=null,busy=false
+const online=()=>pc&&s.online
+const fmt=t=>{const d=new Date(t);return !t?'':isNaN(+d)?String(t):d.toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+const cash=n=>n>0?'₽'+Math.round(n).toLocaleString('en-US'):'—'
+const info=t=>'<div class="info">'+esc(t)+'</div>'
+const list=arr=>arr?.length?'<ul>'+arr.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':''
+const label=t=>'<small>'+esc(t)+'</small>'
+const norm=x=>String(x||'').toLowerCase().replace(/[^가-힣a-z0-9]/g,'')
+const records=ref.items.map(i=>({...i,key:norm(i.name+i.e+i.a)}))
+function show(id,value){$(id).hidden=!value}
+function toast(t){$('toast').textContent=t;show('toast',true);clearTimeout(timer);timer=setTimeout(()=>show('toast',false),3100)}
+function ask(title,desc,fn){$('prompt').textContent=title;$('desc').textContent=desc;confirmFn=fn;$('confirm').showModal()}
+$('cancel').onclick=()=>$('confirm').close()
+$('yes').onclick=()=>{$('confirm').close();confirmFn?.()}
+function go(k){
+ if(window.fullMapGo?.(k))return
+ page=k;document.querySelectorAll('main section').forEach(el=>el.hidden=el.id!==k)
+ document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('on',el.dataset.go===k))
+ if(k==='map')requestAnimationFrame(redraw)
+ if(k==='rewards')pollReward()
+}
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go))
+document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>command(b.dataset.cmd))
+$('scanPrice').onclick=()=>{go('prices');if(online())command('worth');else if(!paired)setup();else toast('PC 가이드를 열고 시도하세요.')}
+window.nativeBack=()=>{
+ if(window.raidPlan?.back()||window.raidNav?.back())return true
+ if(window.EFTExtra?.dismiss())return true
+ for(const id of ['updatePrompt','whatsNew','confirm','pairing','settings','targetViewer'])if($(id).open){
+   if(id==='pairing')cancelPairing()
+   $(id).close();return true
+ }
+ if(page!=='map'){go('map');return true}
+ if(window.fullMapBack?.())return true
+ if(mobileIntel.dismiss())return true
+ if(questUI.selected()){questUI.close();return true}return false
+}
+const rendered={}
+function html(id,str){if(rendered[id]!==str){rendered[id]=str;$(id).innerHTML=str}}
+function refreshTasks(){questUI.refreshTasks()}
+function searchQuests(){questUI.search()}
+$('qsearch').oninput=()=>{qLimit=18;searchQuests()}
+$('moreQ').onclick=()=>{qLimit+=18;searchQuests()}
+$('stamp').textContent=fmt(ref.stamp)
+// Match only explicit PvE item IDs. Keep the PC result intact if snapshots differ.
+const ammoCard=(()=>{
+ const data=window.EFT_AMMO
+ if(!data||data.stamp!==ref.stamp)return ()=>null
+ const rounds=new Map(ref.items.filter(x=>Number.isFinite(data.pen[x.id])).map(x=>[x.id,x]))
+const plateHint='새 방탄판 첫발 기준 추정 · 60 이상은 6클, 50~59는 5클, 40~49는 4클 관통 가능. 4클 기준 35~39는 조건부, 34 이하는 어려움.'
+function plateRating(round){
+ const p=round?.pen
+ if(!Number.isFinite(p)||p<0)return {level:4,key:'unknown',mark:'?',label:'미상'}
+ if(p>=60)return {level:6,key:'class6',mark:'○',label:'가능'}
+ if(p>=50)return {level:5,key:'class5',mark:'○',label:'가능'}
+ if(p>=40)return {level:4,key:'high',mark:'○',label:'가능'}
+ if(p>=35)return {level:4,key:'mid',mark:'△',label:'조건부'}
+ return {level:4,key:'low',mark:'×',label:'어려움'}
+}
+function plateBadge(round,large=false){
+ const {level,key,mark,label}=plateRating(round)
+ const title=key==='unknown'?'관통력 자료 없음':plateHint+' 거리와 방탄판 내구도에 따라 달라집니다.'
+ const icon='<i aria-hidden="true">'+mark+'</i>'
+ return '<span class="plateBadge plateBadge-'+key+(large?' plateBadge-main':'')+'" title="'+title+'">'+
+  (large?'<span>'+level+'클 관통</span><strong>'+icon+label+'</strong>':icon+level+'클 '+label)+'</span>'
+}
+
+ return (i,offline)=>{
+  const pack=data.boxes[i.id],round=rounds.get(pack||i.id)
+  if(!round)return null
+  const shot={pen:data.pen[round.id]},rating=plateRating(shot)
+  const status=rating.level+'클 관통 '+rating.label+' · 관통력 '+shot.pen
+  const reason='상인 매입 · 1발 '+cash(round.v)
+  if(!offline&&(Date.parse(s.stamp)!==Date.parse(data.stamp)||i.status!==status||i.reason!==reason))return null
+  const metric=(k,n)=>'<div>'+k+'<b>'+esc(n)+'</b></div>'
+  return (pack?label('구성 탄약 · '+round.name):'')+
+   '<div class="ammoMetrics">'+plateBadge(shot,true)+metric('관통력',shot.pen)+metric('상인 매입 · 1발',cash(round.v))+'</div>'+
+   (pack?'<div class="amounts">'+metric('1팩 매입',cash(i.v))+metric('PvE 플리 24h · 1팩',cash(i.f))+'</div>':'')+
+   label('새 방탄판 첫발 기준 추정 · 거리와 방탄판 내구도에 따라 달라집니다.')
+ }
+})()
+function priceCard(i,offline){
+ const ammo=ammoCard(i,offline)
+ const amount=(k,n)=>'<div>'+k+'<b>'+cash(n)+'</b>'+label(cash(n/Math.max(1,i.w||1))+' / 칸')+'</div>'
+ return '<article><div class="eyebrow">'+(offline?'오프라인 참고 자료':'PC 조회 결과 · '+esc(i.source||'가이드'))+' · '+esc(i.w||1)+'칸</div><h2>'+esc(i.name)+'</h2>'+pocketKit.priceButton(i.id)+(ammo||'<div class="amounts">'+amount('상인 매입가',i.v)+amount('PvE 플리 24시간',i.f)+'</div>'+
+ '<h2 class="green">'+esc(offline?'현재 사용처':i.status||'보관 판단 미확인')+'</h2><p>'+esc(offline?'확인한 진행도와 선택한 제작 목표를 기준으로 표시해요.':i.reason)+'</p>')+
+ list(window.raidPlan?.usages(i)??i.uses)+label('시세 기준 · '+fmt(offline?ref.stamp:s.stamp||''))+'</article>'
+}
+function refreshPrices(){
+ const item=online()?s.item:null,choices=online()?s.choices||[]:[]
+ let result=preview?priceCard(preview,true)+(online()?'<button id="actual" class="wide">PC 조회 결과로 돌아가기</button>':''):item?priceCard(item,false):
+ info(online()?s.status||'PC 인벤토리에서 아이템 이름이 보일 때 눌러 주세요.':'PC 가이드를 연결하면 인벤토리에서 가리킨 아이템을 확인할 수 있어요.')
+ if(choices.length&&!preview&&!item)result+='<p>인식 후보에서 이름을 확인한 뒤 선택하세요.</p>'+choices.map(x=>'<button class="line" data-item="'+esc(x.id)+'">'+esc(x.name)+'</button>').join('')
+ html('worth',result)
+ window.hideoutUI?.update(window.raidProgress?.()??(online()?s:null))
+}
+function searchItems(){
+ const key=norm($('search').value)
+ let results=key?records.filter(i=>i.key.includes(key)).sort((a,b)=>a.key.indexOf(key)-b.key.indexOf(key)).slice(0,45):[]
+ $('priceList').innerHTML=label('내장 자료 · '+ref.items.length.toLocaleString()+'종 · '+fmt(ref.stamp))+(results.map(x=>'<button class="line" data-item="'+esc(x.id)+'">'+esc(x.name)+label('상인 '+cash(x.v)+' · 플리 '+cash(x.f))+'</button>').join('')||(key?info('일치하는 아이템이 없습니다.'):''))
+}
+$('search').oninput=searchItems;searchItems()
+document.addEventListener('click',ev=>{
+ let b=ev.target.closest('button');if(!b)return
+ if(b.dataset.item){
+  $('search').blur()
+  if(online())command('item',b.dataset.item)
+  else{preview=records.find(i=>i.id===b.dataset.item);refreshPrices()}
+  $('prices').scrollTop=0
+ }
+ if(b.id==='actual'){preview=null;refreshPrices()}
+})
