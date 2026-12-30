@@ -1,0 +1,245 @@
+'use strict'
+// PvE map layers are local assets. They never use the pairing or game bridges.
+const mobileIntel=(()=>{
+ const api=window.EFTIntel,bar=$('intelLayers'),detail=$('intelDetail')
+ const extra=$('intelExtra'),docExtra=$('docExtra'),type=$('docType'),levels=$('docFloor')
+ const lootPick=$('lootPick')
+ let item='',catalog=[]
+ const byItem=rows=>item?rows.filter(p=>p.items.some(it=>it.id===item)):rows
+ function lootLevels(){
+  return raw.floors.map(f=>({id:f.id,title:f.title,n:byItem(api.scene(raw.slug,f.id).loot).length})).filter(f=>f.n)
+ }
+ function picker(){
+  lootPick.hidden=!on.loot||!raw.totals.loot
+  $('mapFilters').hidden=lootPick.hidden&&$('docFilters').hidden
+  $('mapFilters').classList.toggle('both',!lootPick.hidden&&!$('docFilters').hidden)
+  if(lootPick.hidden)return
+  const floors=document.createElement('optgroup'),items=document.createElement('optgroup')
+  floors.label='해당 층으로 이동'
+  for(const f of lootLevels()){
+   const opt=new Option(f.title+' · '+f.n+'곳'+(f.id===raw.id?' (현재)':''),'floor/'+f.id)
+   opt.disabled=f.id===raw.id;floors.append(opt)
+  }
+  items.label='고가치 품목 · 칸당 '+api.threshold/10000+'만 ₽ 이상'
+  for(const [id,name] of catalog)items.append(new Option(name,id))
+  lootPick.replaceChildren(new Option('고가치 전체',''),floors,items)
+  lootPick.value=item
+  lootPick.title=lootPick.selectedOptions[0]?.textContent||'고가치 전체'
+ }
+ function jump(id){
+  const file=baseFile+(id==='ground'?'':'-'+id)
+  if(!id||!region.files.some(f=>f.file===file))return false
+  manualFloor=file;refreshMap();return true
+ }
+ lootPick.onchange=()=>{
+  const value=lootPick.value
+  if(value.startsWith('floor/')){lootPick.value=item;jump(value.slice(6));return}
+  item=value
+  clear();update()
+  if(item&&!scene.loot.length&&jump(lootLevels()[0]?.id))return
+  redraw()
+ }
+ if(api?.icon)extra.insertAdjacentHTML('afterbegin',api.icon('loot'))
+ if(api?.icon)docExtra.insertAdjacentHTML('afterbegin',api.icon('docs'))
+ extra.onclick=()=>window.EFTExtra?.open(region.slug)
+ docExtra.onclick=()=>window.EFTExtra?.open(region.slug,true)
+ const layers={boss:'bosses',mine:'hazards',sniper:'zones',marksman:'marksmen',loot:'loot',docs:'docs'}
+ const labels={boss:'보스 출현 후보',mine:'지뢰밭 경계',sniper:'저격 위험 구역',marksman:'저격 스캐브 출현 후보',loot:'고가치 아이템 후보',docs:'운타 시즌 2 배패 문서'}
+ const buttons=Array.from(bar.querySelectorAll('button'))
+ const on=Object.fromEntries(Object.keys(layers).map(k=>[k,true])),cache=new Map()
+ // Geometry is shared by variants. Use only explicitly recorded zones for this map.
+ // Preserve world vertices outside the SVG and clip during painting, not projection.
+ function projectZones(slug){
+  const base=slug.replace(/^ground-zero-.+/,'ground-zero').replace('night-factory','factory')
+  const geo=window.EFT_INTEL_GEO?.projection?.[base]
+  const zones=window.EFT_SNIPER_ZONES?.[slug]
+  if(!geo||!Array.isArray(zones))return []
+  const [[a,b],[c,d]]=geo.bounds
+  return zones.filter(r=>Array.isArray(r)&&r.length>=3&&r.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])))
+   .map(r=>r.map(([x,z])=>{
+    const u=(x-a)/(c-a),v=(z-b)/(d-b)
+    return geo.rotation===90?[1-v,u]:[u,v]
+   }))
+ }
+ function paintZones(ctx,x,y,width,height){
+  if(!on.sniper||!scene.zones.length)return
+  ctx.save()
+  ctx.beginPath();ctx.rect(x,y,width,height);ctx.clip()
+  ctx.fillStyle='#ffbc404f';ctx.strokeStyle='#ff8f6588';ctx.lineWidth=1
+  for(const ring of scene.zones){
+   ctx.beginPath()
+   for(const [u,v] of ring)ctx.lineTo(x+u*width,y+v*height)
+   ctx.closePath();ctx.fill();ctx.stroke()
+  }
+  ctx.restore()
+ }
+ let scene=null,key=null,hits=[],focus=null,raw=null,group=[],index=0,baseFile=''
+ const matches=p=>!type.value||p.types.includes(type.value)
+ function resetDoc(){
+  group=[];$('docGroup').hidden=true
+ }
+ function dismiss(){
+  if(detail.hidden)return false
+  resetDoc()
+  detail.hidden=$('intelRing').hidden=true
+  $('brief').inert=false
+  focus=null
+  return true
+ }
+ function update(){
+  scene={...raw,docs:raw.docs.filter(matches),loot:byItem(raw.loot)}
+  const choices=raw.floors.map(f=>({id:f.id,title:f.title,n:api.scene(raw.slug,f.id).docs.filter(matches).length})).filter(f=>f.n)
+  $('docFilters').hidden=!on.docs||!raw.totals.docs
+  const opts=choices.map(f=>new Option(f.title+' · '+f.n+'곳',f.id))
+  if(!scene.docs.length)opts.unshift(new Option('다른 층 보기',''))
+  levels.replaceChildren(...opts)
+  levels.value=scene.docs.length?raw.id:''
+  levels.hidden=!choices.some(f=>f.id!==raw.id)
+  picker()
+  for(const b of buttons){
+   const k=b.dataset.intel,n=k==='mine'?scene.hazards.filter(p=>p.onMap!==false).length:scene[layers[k]].length,total=scene.totals[k]
+   b.querySelector('small').textContent=n?n.toLocaleString('ko-KR'):total?'↕':'—'
+   b.setAttribute('aria-label',scene.title+' '+labels[k]+(n?' '+n+'곳':total?' 다른 층에 있음':' 자료 없음'))
+   b.setAttribute('aria-pressed',String(on[k]&&!!(k==='docs'||k==='loot'?total:n)))
+   b.disabled=!total
+  }
+ }
+ type.onchange=()=>{clear();update();redraw()}
+ levels.onchange=()=>jump(levels.value)
+ function clear(){
+  cache.clear();hits=[];dismiss()
+  $('intelMap').hidden=$('intelLens').hidden=true
+ }
+ function select(slug,file,base){
+  const id=slug+'/'+file
+  if(id===key)return
+  key=id;clear()
+  window.EFTExtra?.dismiss()
+  extra.hidden=!!file||!window.EFTExtra?.available(slug)
+  docExtra.hidden=!!file||!window.EFTExtra?.available(slug,true)
+  $('extraLayers').hidden=extra.hidden&&docExtra.hidden
+  // A variant may share the base artwork, but it has its own candidate pool.
+  const floor=file===base?'ground':file?.startsWith(base+'-')?file.slice(base.length+1):null
+  baseFile=base
+  raw=api&&file&&base&&floor?api.scene(slug,floor):null
+  if(raw?.supported){
+   // The source has no per-floor sniper zone altitude. PC uses the same outline on all floors.
+   const zones=projectZones(slug)
+   raw={...raw,zones,totals:{...raw.totals,sniper:zones.length}}
+  }
+  scene=null
+  bar.hidden=!raw?.supported
+  $('mapFilters').hidden=$('docFilters').hidden=lootPick.hidden=true
+  if(!bar.hidden&&type.dataset.slug!==slug){
+   type.dataset.slug=slug
+   item=''
+   const names=new Map()
+   for(const floor of raw.floors)for(const p of api.scene(slug,floor.id).loot)for(const it of p.items)names.set(it.id,it.name)
+   catalog=[...names].sort((a,b)=>a[1].localeCompare(b[1],'ko'))
+   const all=new Set(raw.floors.flatMap(f=>api.scene(slug,f.id).docs.flatMap(p=>p.types)))
+   type.replaceChildren(new Option('문서 전체',''),...[...all].sort().map(t=>new Option(t,t)))
+  }
+  if(!bar.hidden)update()
+ }
+ function paint(id,x,y,width,height,w,h){
+  if(!scene?.supported||!Object.values(on).some(Boolean))return
+  const canvas=$(id),primary=id==='intelMap'
+  const ratio=Math.min(2,Math.max(1,window.devicePixelRatio||1))
+  const camera=[x,y,width,height,w,h,ratio].join('/')
+  // The mobile UI also refreshes when non-map state arrives from the PC.
+  if(cache.get(id)===camera)return
+  const pw=Math.round(w*ratio),ph=Math.round(h*ratio)
+  if(canvas.width!==pw)canvas.width=pw
+  if(canvas.height!==ph)canvas.height=ph
+  Object.assign(canvas.style,{width:w+'px',height:h+'px',left:(primary?-x:0)+'px',top:(primary?-y:0)+'px'})
+  const ctx=canvas.getContext('2d')
+  if(!ctx)return
+  ctx.setTransform(pw/w,0,0,ph/h,0,0);ctx.clearRect(0,0,w,h)
+  ctx.save()
+  paintZones(ctx,x,y,width,height)
+  const drawn=api.draw(ctx,scene,{x,y,width,height,w,h,...on,compact:true})
+  ctx.restore()
+  if(primary){hits=drawn;dismiss()}
+  canvas.hidden=false
+  cache.set(id,camera)
+ }
+ function pointDetail(n){
+  if(!group.length)return
+  index=(n+group.length)%group.length
+  const p=group[index]
+  focus=p
+  $('intelTitle').textContent='운타 S2 · '+p.name
+  $('intelLines').textContent=p.hint
+  $('intelNote').textContent='TarkovDocsMap 제보 위치 · 실제 생성은 달라질 수 있어요.'
+  $('docCount').textContent=(index+1)+' / '+group.length
+  $('docGroup').hidden=group.length<2
+  $('intelRing').style.left=p.u*mw+'px'
+  $('intelRing').style.top=p.v*mh+'px'
+  $('intelFocus').hidden=zoom>=10||!ok(p)
+  $('intelBody').scrollTop=0
+ }
+ $('docPrev').onclick=()=>pointDetail(index-1)
+ $('docNext').onclick=()=>pointDetail(index+1)
+ function inspect(x,y){
+  const hit=api&&hits.length&&api.hit(hits,x,y)
+  if(!hit){dismiss();return false}
+  resetDoc()
+  if(hit.kind==='docs'){
+   detail.dataset.intel='docs';detail.hidden=false
+   $('brief').inert=true;$('intelRing').hidden=false
+   group=hit.points
+   pointDetail(0)
+   return true
+  }
+  const {title,lines,note}=api.describe(hit)
+  // Some markers have leader lines. Center on the original point when zooming.
+  const mine=hit.kind==='mine',ring=$('intelRing')
+  focus=hit.circle?{u:(hit.circle.x-x0)/mw,v:(hit.circle.y-y0)/mh}:mine?{u:(x-x0)/mw,v:(y-y0)/mh}:hit.points[0]
+  if(mine&&!ok(focus)){dismiss();return false}
+  ring.style.left=(mine?x:hit.x)-x0+'px'
+  ring.style.top=(mine?y:hit.y)-y0+'px'
+  ring.hidden=false
+  $('intelFocus').hidden=zoom>=10||!ok(focus)
+  $('intelTitle').textContent=title
+  $('intelNote').textContent=note
+  $('intelLines').replaceChildren(...lines.map(line=>{
+   const row=document.createElement('div');row.textContent=line;return row
+  }))
+  detail.dataset.intel=hit.kind;detail.hidden=false
+  $('brief').inert=true
+  $('intelBody').scrollTop=0
+  return true
+ }
+ $('intelClose').onclick=dismiss
+ $('intelFocus').onclick=()=>{
+  if(!focus)return
+  const {u,v}=focus
+  dismiss()
+  zoom=Math.min(10,zoom*2.5)
+  const scale=zoom*Math.min(view.clientWidth/terrain.naturalWidth,view.clientHeight/terrain.naturalHeight)
+  px=(.5-u)*terrain.naturalWidth*scale
+  py=(.5-v)*terrain.naturalHeight*scale
+  redraw()
+ }
+ for(const b of buttons){
+  const k=b.dataset.intel,pref='nepr.map.'+k
+  // Static, local SVG paths only. All data-derived labels use textContent.
+  if(api?.icon)b.insertAdjacentHTML('afterbegin',api.icon(k))
+  try{on[k]=localStorage.getItem(pref)!=='0'}catch{}
+  b.onclick=()=>{
+   if(k!=='docs'&&k!=='loot'&&!scene[layers[k]].length){
+    const others=scene.floors.filter(f=>f[k]).map(f=>f.title+' '+f[k]+'곳')
+    toast(scene.title+'에는 표시할 자료가 없어요. '+others.join(' · '))
+    return
+   }
+   on[k]=!on[k]
+   try{localStorage.setItem(pref,on[k]?'1':'0')}catch{}
+   clear();update();redraw()
+   if(k==='sniper'||k==='marksman')toast(labels[k]+' 표시 '+(on[k]?'켬':'끔'))
+  }
+ }
+ document.addEventListener('click',ev=>{
+  if(!detail.hidden&&ev.target.closest('.qPin,[data-go],.segments,[data-cmd],#scanPrice'))dismiss()
+ },true)
+ return {select,paint,inspect,dismiss}
+})()
