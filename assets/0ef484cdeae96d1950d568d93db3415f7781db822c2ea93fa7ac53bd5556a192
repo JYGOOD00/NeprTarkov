@@ -1,0 +1,315 @@
+// Shared by the companion's SVG chart and the PC guide. All data is local, in world metres.
+;(()=>{
+'use strict'
+const meta=window.EFT_INTEL_GEO, lootData=window.EFT_LOOT, spawnData=window.EFT_SPAWNS
+if(!meta||!lootData||!spawnData)return
+const threshold=lootData.threshold, cache=new Map()
+const colors={boss:'#ff9966',mine:'#ff5366',sniper:'#ffbc40',marksman:'#dfafff',loot:'#ffda62',docs:'#6bdaff'}
+const paths={
+ docs:'M4 1h11l6 6v16H4zM14 3v6h5v12H6V3zM8 11h9v2H8zM8 15h7v2H8z',
+ sniper:'M2 4h20v16H2ZM4 6v12h16V6ZM11 8h2v5h-2ZM11 14h2v2h-2Z',
+ marksman:'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20Zm0 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 1 1 0-15ZM10.8 0h2.4v8h-2.4ZM10.8 16h2.4v8h-2.4ZM0 10.8h8v2.4H0ZM16 10.8h8v2.4h-8ZM12 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4Z',
+ boss:'M12 1C5.9 1 1.5 5.2 1.5 11c0 3.4 1.6 5.5 5 6.5V22h3v-3h1.6v3h1.8v-3h1.6v3h3v-4.5c3.4-1 5-3.1 5-6.5C22.5 5.2 18.1 1 12 1ZM5 9l5.3 1.8C10.2 15 4 15 5 9Zm14 0c1 6-5.2 6-5.3 1.8ZM12 13l-1.6 3h3.2Z',
+ mine:'M10 3a2.3 2.3 0 0 1 4 0l9 16a2 2 0 0 1-2 3H3a2 2 0 0 1-2-3ZM10.6 8l.4 7h2l.4-7ZM10.6 17v2.5h2.8V17Z',
+ loot:'M12 0 24 12 12 24 0 12Zm0 4L4 12l8 8 8-8Zm0 3 5 5-5 5-5-5Z'
+}
+const shapes={}
+const icon=k=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="'+paths[k]+'"/></svg>'
+const between=(n,l,r)=>n>=Math.min(l,r)&&n<=Math.max(l,r)
+function build(slug){
+ const key=slug.replace(/^ground-zero-.+/,'ground-zero').replace('night-factory','factory')
+ const geo=meta.projection[key],s=spawnData.maps[slug],items=lootData.maps[slug]
+ const docs=window.EFT_DOCS?.maps[key]||[]
+ const empty={supported:false,slug,bosses:[],loot:[],docs:[],hazards:[],marksmen:[],floors:[],totals:{boss:0,loot:0,mine:0,marksman:0,docs:0},title:''}
+ if(!geo||!items||!s)return {empty}
+ const [[a,b],[c,d]]=geo.bounds
+ function position(p){
+  const u=(p.x-a)/(c-a),v=(p.z-b)/(d-b)
+  return geo.rotation===90?{u:1-v,v:u}:{u,v}
+ }
+ const defs=meta.floors[key]||[]
+ const floors=[{id:'ground',title:key==='interchange'?'주차장·외부':'지상'},...defs.map(({id,title})=>({id,title}))]
+ const totals={boss:s.bosses.length,mine:s.hazards.length,loot:items.length,marksman:s.marksmen?.length||0,docs:0}
+ const layers=new Map(floors.map(({id,title})=>[id,{id,title,slug,supported:true,totals,floors,bosses:[],hazards:[],marksmen:[],loot:[],docs:[]}]))
+ const layer=p=>{
+  const matches=defs.filter(f=>f.extents.some(e=>p.y>=e.height[0]&&p.y<e.height[1]&&
+   (!e.bounds||e.bounds.some(([[x,z],[X,Z]])=>between(p.x,x,X)&&between(p.z,z,Z)))))
+  return layers.get(matches.length===1?matches[0].id:'ground')
+ }
+ for(const [collection,list] of [['bosses',s.bosses],['loot',items],['hazards',s.hazards]]){
+  for(const p of list){
+   const row={...p,...position(p)}
+   if(p.outline)row.ring=p.outline.map(position)
+   if(key==='interchange'&&collection==='hazards'){
+    // Preserve the PvE record even if its whole footprint is beyond the SVG.
+    row.onMap=!!visibleInterior(row.ring.map(q=>[q.u,q.v]),1,1)
+   }
+   layer(p)[collection].push(row)
+  }
+ }
+ // Prefer the reported floor over the height estimate for stacked interiors.
+ for(const p of docs){
+  const {u,v}=position(p),level=p.floor?layers.get(p.floor):layer(p)
+  if(!level||!(u>=0&&u<=1&&v>=0&&v<=1))continue
+  level.docs.push({...p,u,v})
+  totals.docs++
+ }
+ // Retain an outdoor overview of rooftops even when altitude matches a floor.
+ for(const p of s.marksmen||[]){
+  const row={...p,...position(p)},level=layer(p)
+  layers.get('ground').marksmen.push(row)
+  if(level.id!=='ground')level.marksmen.push(row)
+ }
+ for(const f of floors){
+  const m=layers.get(f.id)
+  Object.assign(f,{boss:m.bosses.length,loot:m.loot.length,mine:m.hazards.length,marksman:m.marksmen.length,docs:m.docs.length})
+  if(key==='interchange')f.visibleMines=m.hazards.filter(p=>p.onMap).length
+ }
+ return {layers,empty}
+}
+function scene(slug,floor='ground'){
+ if(!cache.has(slug))cache.set(slug,build(slug))
+ const m=cache.get(slug)
+ return m.layers?.get(floor)||m.empty
+}
+const dark='#081219'
+function badge(c,k,x,y,n,small){
+ const isBoss=k==='boss',isLoot=k==='loot',r=(isBoss||k==='marksman'?13:isLoot?9:11)*(small?.79:1)
+ c.save();c.translate(x,y)
+ c.fillStyle=dark;c.lineWidth=isLoot?1.5:2;c.strokeStyle=colors[k]
+ c.beginPath()
+ if(isLoot){c.moveTo(0,-r);c.lineTo(r,0);c.lineTo(0,r);c.lineTo(-r,0);c.closePath()}
+ else c.arc(0,0,r,0,2*Math.PI)
+ c.fill();c.stroke()
+ const size=isBoss?r*1.35:isLoot?r*1.34:r*1.6
+ c.save();c.scale(size/24,size/24);c.translate(-12,-12)
+ c.fillStyle=colors[k]
+ c.fill(shapes[k]??=new Path2D(paths[k]),'evenodd');c.restore()
+ if(n>1&&k!=='mine'){
+  const str=String(n),w=(str.length*6)+6
+  c.fillStyle=colors[k];c.strokeStyle=dark;c.lineWidth=1.8
+  c.beginPath();c.roundRect(r*.46,-r-4,w,13,4);c.stroke();c.fill()
+  c.font='bold 11px Arial,sans-serif';c.fillStyle=dark;c.textAlign='center';c.textBaseline='middle'
+  c.fillText(str,r*.46+w/2,-r+3)
+ }
+ c.restore()
+}
+function visibleInterior(ring,w,h,bounds){
+ // Clip the polygon first. Several edge hazards have their centre outside the map.
+ const [left,top,right,bottom]=bounds||[0,0,w,h]
+ if(left>=right||top>=bottom)return null
+ let poly=ring
+ for(const [i,n,sign] of [[0,left,1],[1,top,1],[0,right,-1],[1,bottom,-1]]){
+  const out=[]
+  let a=poly.at(-1)
+  for(const b of poly){
+   const va=(a[i]-n)*sign>=0,vb=(b[i]-n)*sign>=0
+   if(va!==vb){
+    const f=(n-a[i])/(b[i]-a[i])
+    out.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f])
+   }
+   if(vb)out.push(b)
+   a=b
+  }
+  poly=out
+ }
+ if(poly.length<3)return null
+ const y=poly.reduce((a,p)=>a+p[1],0)/poly.length,xs=[]
+ let a=poly.at(-1)
+ for(const b of poly){
+  if((a[1]>y)!==(b[1]>y))xs.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]))
+  a=b
+ }
+ xs.sort((a,b)=>a-b)
+ let span=0,x
+ for(let i=1;i<xs.length;i+=2)if(xs[i]-xs[i-1]>span){span=xs[i]-xs[i-1];x=(xs[i]+xs[i-1])/2}
+ return x===undefined?null:[x,y,poly]
+}
+const patterns=new WeakMap()
+function stripes(c){
+ if(patterns.has(c))return patterns.get(c)
+ const tile=document.createElement('canvas');tile.width=tile.height=10
+ const t=tile.getContext('2d')
+ t.fillStyle='#ff25334d';t.fillRect(0,0,10,10)
+ t.beginPath();t.moveTo(-1,1);t.lineTo(1,-1);t.moveTo(-1,11);t.lineTo(11,-1);t.moveTo(9,11);t.lineTo(11,9)
+ t.lineWidth=2.5;t.strokeStyle='#ff506483';t.stroke()
+ const pattern=c.createPattern(tile,'repeat')
+ patterns.set(c,pattern);return pattern
+}
+// Only combine nearby candidates for the same boss and location. Bound the
+// whole group's diameter so a chain of neighbours can't span a whole region.
+function bossGroups(list,at,w,h,compact){
+ const limit=compact?68:100,spots=[],pairs=[]
+ for(const p of list){
+  const [x,y]=at(p)
+  if(x<0||y<0||x>w||y>h)continue
+  const a={x,y,p}
+  a.group=[a]
+  for(const b of spots){
+   if(p.name!==b.p.name||p.zone!==b.p.zone)continue
+   const d=Math.hypot(x-b.x,y-b.y)
+   if(d<=limit&&Math.hypot(p.x-b.p.x,p.z-b.p.z)<=100)pairs.push({a,b,d})
+  }
+  spots.push(a)
+ }
+ for(const {a,b} of pairs.sort((p,q)=>p.d-q.d)){
+  const left=a.group,right=b.group
+  if(left===right||left.some(u=>right.some(v=>
+   Math.hypot(u.x-v.x,u.y-v.y)>limit||Math.hypot(u.p.x-v.p.x,u.p.z-v.p.z)>100)))continue
+  for(const v of right){v.group=left;left.push(v)}
+ }
+ const groups=[]
+ for(const spot of spots){
+  const {x,y,group}=spot
+  if(group[0]!==spot)continue
+  const g={kind:'boss',x,y,points:group.map(v=>v.p)}
+  if(group.length>1){
+   const xs=group.map(v=>v.x),ys=group.map(v=>v.y)
+   const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2
+   const radius=Math.max(...group.map(v=>Math.hypot(v.x-cx,v.y-cy)))
+   const r=Math.max(compact?14:18,radius+(compact?6:9))
+   g.circle={x:cx,y:cy,r}
+   g.x=cx;g.y=cy-r>=15?cy-r:cy+r<=h-15?cy+r:cy
+  }
+  groups.push(g)
+ }
+ return groups
+}
+function bossArea(c,g,compact,at,detail){
+ const {x,y,r}=g.circle
+ c.save()
+ c.beginPath();c.arc(x,y,r,0,Math.PI*2)
+ c.fillStyle='#ff812e2a';c.fill()
+ c.lineWidth=compact?3:4;c.strokeStyle='#281709af';c.stroke()
+ c.lineWidth=compact?1.6:2.2;c.strokeStyle=colors.boss;c.stroke()
+ if(detail){
+  c.lineWidth=1.5;c.strokeStyle=dark;c.fillStyle='#ffbc83'
+  for(const p of g.points){
+   const [u,v]=at(p)
+   c.beginPath();c.arc(u,v,compact?2.2:3,0,Math.PI*2);c.fill();c.stroke()
+  }
+ }
+ c.restore()
+}
+function draw(c,m,o){
+ const {x,y,width,height,w,h,compact=false}=o
+ if(!m.supported||!(width>0&&height>0&&w>0&&h>0))return []
+ const at=p=>[x+p.u*width,y+p.v*height],hits=[],centres=[]
+ c.save()
+ if(o.mine){
+  c.save();c.beginPath();c.rect(x,y,width,height);c.clip()
+  c.strokeStyle='#ff6878';c.lineWidth=1.7;c.fillStyle=stripes(c)
+  const bounds=m.slug==='interchange'?[Math.max(0,x),Math.max(0,y),Math.min(w,x+width),Math.min(h,y+height)]:null
+  for(const p of m.hazards){
+   if(p.onMap===false)continue
+   const ring=p.ring.map(at)
+   const loc=visibleInterior(ring,w,h,bounds)
+   if(!loc)continue
+   c.beginPath()
+   for(const [a,b] of ring)c.lineTo(a,b)
+   c.closePath();c.fill();c.stroke()
+   centres.push({kind:'mine',points:[p],x:loc[0],y:loc[1],ring:bounds?loc[2]:ring,bounds})
+  }
+  c.restore()
+ }
+ // A displaced badge never changes the circle or its underlying world coordinates.
+ const occupied=[...(o.avoid||[])]
+ function place(k,list,spacing){
+  const groups=k==='boss'?bossGroups(list,at,w,h,compact):[]
+  if(k==='loot'||k==='marksman'||k==='docs')for(const p of list){
+   const [a,b]=at(p)
+   if(a<0||b<0||a>w||b>h)continue
+   const g=groups.find(g=>Math.hypot(g.x-a,g.y-b)<spacing)
+   if(g)g.points.push(p)
+   else groups.push({kind:k,x:a,y:b,points:[p]})
+  }
+  for(const g of groups){
+   if(g.circle)bossArea(c,g,compact,at,Math.max(width/w,height/h)>1.5)
+   const ax=g.x,ay=g.y
+   const edge=k==='docs'?13:8,corner=k==='docs'&&g.points.length>1?20:edge
+   const room=(a,b)=>a>edge&&a<w-corner&&b>corner&&b<h-edge&&!occupied.some(q=>Math.hypot(q.x-a,q.y-b)<(compact?19:24))
+   if(g.circle&&!room(ax,ay)){
+    const {x,y,r}=g.circle
+    for(const t of [-1,1,0,4,2,3,5,6]){
+     const a=x+r*Math.sin(t*Math.PI/4),b=y-r*Math.cos(t*Math.PI/4)
+     if(room(a,b)){g.x=a;g.y=b;break}
+    }
+   }else if(!room(ax,ay)){
+    for(const [dx,dy] of [[22,17],[-22,17],[22,-17],[-22,-17],[0,28],[0,-28],[32,0],[-32,0],[33,26],[-33,26],[33,-26],[-33,-26]]){
+     if(!room(ax+dx,ay+dy))continue
+     g.x+=dx;g.y+=dy
+     c.beginPath();c.moveTo(ax,ay);c.lineTo(g.x,g.y);c.lineWidth=3;c.strokeStyle=dark;c.stroke()
+     c.lineWidth=1.4;c.strokeStyle=colors[k];c.stroke()
+     c.beginPath();c.arc(ax,ay,2.6,0,Math.PI*2);c.strokeStyle=dark;c.stroke();c.fillStyle=colors[k];c.fill()
+     break
+    }
+   }
+   hits.push(g);occupied.push(g)
+  }
+ }
+ if(o.boss)place('boss',m.bosses)
+ if(o.marksman)place('marksman',m.marksmen,compact?24:28)
+ if(o.docs&&m.docs?.length)place('docs',m.docs,compact?23:32)
+ if(o.loot)place('loot',m.loot,compact?28:36)
+ // Draw all outlines, but space out the warning badges in dense minefields.
+ for(const g of centres){
+  if(g.x<x||g.x>x+width||g.y<y||g.y>y+height||occupied.some(q=>Math.hypot(q.x-g.x,q.y-g.y)<(q.kind==='mine'?62:23)))g.areaOnly=true
+  else occupied.push(g)
+  hits.push(g)
+ }
+ for(let i=hits.length-1;i>=0;i--){
+  const g=hits[i]
+  if(g.areaOnly)continue
+  if(g.bounds){c.save();c.beginPath();c.rect(x,y,width,height);c.clip()}
+  badge(c,g.kind,g.x,g.y,g.points.length,compact)
+  if(g.bounds)c.restore()
+ }
+ c.restore()
+ return hits
+}
+function hit(hits,x,y){
+ let best=null,d=Infinity
+ for(const g of hits){
+  if(g.areaOnly)continue
+  if(g.bounds&&(x<g.bounds[0]||y<g.bounds[1]||x>g.bounds[2]||y>g.bounds[3]))continue
+  const dist=Math.hypot(x-g.x,y-g.y)
+  if(dist<d&&(dist<15||g.points.length>1&&x>g.x&&x<g.x+21&&y<g.y&&y>g.y-17)){best=g;d=dist}
+ }
+ if(best)return best
+ // Keep the interior available for manual pins. The outline itself is clickable.
+ for(const g of hits)if(g.circle){
+  const q=g.circle,edge=Math.abs(Math.hypot(x-q.x,y-q.y)-q.r)
+  if(edge<=5&&edge<d){best=g;d=edge}
+ }
+ if(best)return best
+ for(const g of hits)if(g.ring){
+  let inside=false,a=g.ring.at(-1)
+  for(const b of g.ring){
+   if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside
+   a=b
+  }
+  if(inside)return g
+ }
+ return null
+}
+function describe(g){
+ const n=g.points.length
+ if(g.kind==='docs'){
+  const lines=g.points.map((p,i)=>(n>1?(i+1)+'. ':'')+p.name+' · '+p.hint)
+  return {title:'운타 S2 문서 '+n+'곳',lines,note:'TarkovDocsMap 제보 기준 · 대략적인 위치예요. 문서 종류와 생성 여부는 매번 달라질 수 있어요.'}
+ }
+ if(g.kind==='marksman'){
+  const lines=g.points.map(p=>'후보 '+p.number+' · X '+Math.round(p.x)+' / Z '+Math.round(p.z))
+  return {title:'저격 스캐브 후보 '+n+'곳',lines,note:'PvE 출현 후보지예요. 현재 레이드의 출현 여부는 알 수 없어요.'}
+ }
+ if(g.kind==='mine')return {title:'지뢰밭',lines:['붉은 사선 안은 지뢰 위험 구역입니다.'],note:'표시 밖에도 위험이 있을 수 있어요.'}
+ if(g.kind==='boss'){
+  const lines=[...new Set(g.points.map(p=>p.name+(p.zone?' · '+p.zone:'')))]
+  return {title:'보스 출현 후보 '+n+'곳',lines,note:g.circle?'원 안에 출현 후보가 모여 있어요. 확대하면 세부 위치가 보여요.':'레이드와 시간대에 따라 출현 여부가 달라요.'}
+ }
+ const items=[...new Map(g.points.flatMap(p=>p.items).map(i=>[i.id,i])).values()].sort((a,b)=>b.price-a.price)
+ return {title:'고가치 아이템 후보 '+n+'곳',items,lines:items.map(i=>i.name+' · 약 '+i.price.toLocaleString('ko-KR')+' ₽'),
+  note:'칸당 '+threshold/10000+'만 ₽ 이상 · 개당 참고가 · 생성 미확정'}
+}
+window.EFTIntel=Object.freeze({scene,draw,hit,describe,icon,colors,threshold})
+})()

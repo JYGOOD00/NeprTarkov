@@ -1,0 +1,171 @@
+// Supplementary local floor plans. Artwork © Tarkov.dev, see extra/Map-Credits.txt.
+(()=>{
+'use strict'
+const root=new URL('tiles/',document.currentScript.src)
+const supported=new Set(['the-lab','the-lab-dark','icebreaker','the-labyrinth'])
+// File origins can deny canvas reads. Whitelist measured nontransparent tile
+// pixels (alpha >=128) in this atlas only. Key = global PNG pixel X * 4096 + Y.
+// New or changed positions stay hidden until measured on the source layer.
+const pixels={"lab-main":[1209782,1209791,1213894,1226157,1242565,1250759,1250810,1250812,1271213,1320392,1676730,1717686,1725878,2139549,2155853,2155857,2327890,2355958,2479447,2516311,2557176,2573564,2942065,3003783,3125971,3163274,3163301,3167398,3171395,3216485,3277909,3290188,3298376,3314681,3347434,3392507,3470353,3483011,3499340,3519568,3589539,3601760,3618102,3658769,3736982,3740981,3745170,3753380,4064227,4220380,4269408,4391965,4424689,4494364,4576392,4707353,4776753,4822011,4842525,4961288,5031211,5149559,5366374],"lab-second":[2135224,2139095,2139097,2147509,2200732,2262345,2393321,2405315,2405363,2426141,2442533,2495742,2495743,2552767,2553096,2630897,2937663,2945837,2954024,2958153,2962042,2962043,2962195,3040023,3044112,3061059,3072602,3076697,3076886,3080982,3081001,3236356,3236394,3248667,3277376,3285568,3294509,3297747,3297759,3297813,3306917,3318238,3342905,3466545,3581231,3741034,3741036,3777938,3888481,3892377,3892380,3896465,3896718,3965644,3969741,4002903,4006955,4011153,4027056,4039826,4039835,4051635,4068021,4092582,4146325,4240744,4424256,4428351,4440630,4559347,4579911,4584007,4604364,4612661,4629047,4645322,4743645,4751817,4755947,4870854,5083825,5173794,5649477,5653573,5719148,5760353],"ice-storage":[914735],"ice-infirmary":[460255,529943,537971,1053980],"maze-main":[864864,889423,897596,950869,979531,1077865,1085980,1106345,1114522,1196652,1208925,1270302,1290878,1298961,1303181,1335788,1397246,1401447,1446379,1467038,1470836,1499747,1503823,1548867,1552875,1565286,1569364,1601944,1606022,1667710,1683980,1687884,1687970,1696118,1696138,1700450,1708349,1724937,1736990,1761975,1790342,1831620,1856102,1864317,1888816,1888839,1909444,1917382,1929612,1954163,1966393,1970814,1987070,1987097,1999315,2015686,2044248,2052521,2056835,2060591,2183587,2187696,2204097,2220717,2265580,2302624,2310584,2322897,2331043,2367949,2368103,2376115,2388484,2441633,2453938,2454224,2486879,2499053,2507222,2564711,2634184,2650527,2654642,2667115,2679183,2687534,2695534,2851166,2855415,2998726,3019099,3035716,3068270,3089020,3129903,3138012,3174784,3178935,3236432,3289602,3289652]}
+function data(slug,docs=false){
+ if(!supported.has(slug)||!window.AtlasMiniMap?.resolve)return null
+ const catalog=docs?window.EFT_DOCS:window.EFT_LOOT
+ const points=catalog?.maps?.[slug]||[],groups=new Map()
+ let atlas,count=0
+ for(const p of points){
+  const r=window.AtlasMiniMap.resolve({map:slug,x:p.x,y:p.y,z:p.z})
+  if(r?.layers.length!==1||(!docs&&!p.items?.length))continue
+  const {g,X,Y,layers:[layer]}=r
+  const key=Math.floor(X*256/g.ts)*4096+Math.floor(Y*256/g.ts)
+  if(!(docs?catalog.pixels:pixels)?.[layer.source]?.includes(key))continue
+  if(!groups.has(layer.source))groups.set(layer.source,[])
+  groups.get(layer.source).push({X,Y,items:docs?[p]:p.items})
+  atlas=r;count++
+ }
+ return atlas?{...atlas,groups,count,total:points.length}:null
+}
+let opened
+function open(slug,docs=false){
+ const d=data(slug,docs)
+ if(!d)return false
+ if(opened?.open)opened.close()
+ const host=document.createElement('div'),shadow=host.attachShadow({mode:'open'})
+ shadow.innerHTML=`<style>
+ *{box-sizing:border-box}dialog{background:#101d23;color:#e8f4f3;font:14px/1.5 "Malgun Gothic",system-ui,sans-serif;width:min(96vw,1480px);height:min(94vh,1020px);padding:0;margin:auto;max-width:none;max-height:none;border:1px solid #547378;border-radius:14px}
+ dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#03090cdc}
+ header,nav,footer{display:flex;align-items:center;gap:8px;padding:10px 14px;flex-wrap:wrap}
+ header{border-bottom:1px solid #30434a}h2{font-size:18px;color:#8cebd4;margin:0 auto 0 0}
+ button,select{font:inherit;font-weight:700;color:inherit;background:#20353e;border:1px solid #496169;border-radius:7px;min-width:34px;min-height:34px;cursor:pointer;padding:4px 9px}
+ button:hover,button:focus-visible{background:#275558}button:disabled{opacity:.4;cursor:default}
+ :focus-visible{outline:2px solid #79ffe0;outline-offset:2px}
+ main{flex:1;min-height:0;display:grid;grid-template-columns:1fr min(27%,295px)}
+ section{position:relative;overflow:hidden;touch-action:none;cursor:grab;user-select:none;background:#15262d}section:active{cursor:grabbing}
+ .world{position:absolute;transform-origin:0 0}.world img{position:absolute;pointer-events:none}
+ dialog.docs .dot{color:#6bdaff;background:#092438;border-color:#6bdaff;box-shadow:0 0 0 1px #051118;width:23px;height:23px;display:grid;place-items:center}
+ dialog.docs .dot[aria-pressed=true]{color:#0c232e;background:#a7ebff;z-index:2;box-shadow:0 0 0 3px #0e3442,0 0 0 5px #81ddff}
+ dialog.docs .dot svg{width:14px;height:14px}
+ dialog.docs aside b{font-size:15px;color:#6bdaff;margin-bottom:5px}
+ dialog.docs .item{padding-top:0;font-size:16px;line-height:1.55;font-weight:600}
+ dialog.docs #items{overflow-wrap:anywhere}
+ dialog.docs nav{position:sticky;top:-1px;background:#101d23;z-index:1}
+ dialog.docs select{max-width:48%}
+ @media(max-width:720px) and (orientation:portrait){dialog.docs main{grid-template-rows:1fr clamp(148px,29%,205px)}dialog.docs aside{padding:6px 10px}dialog.docs header{gap:3px}dialog.docs header select{flex:auto}}
+ .dot{position:absolute;transform:translate(-50%,-50%) scale(var(--inv));min-width:0;min-height:0;width:15px;height:15px;padding:0;background:#ffcb63;border:2px solid #251806;box-shadow:0 0 0 1px #fff5c0;border-radius:50%}
+ .dot:hover,.dot:focus-visible,.dot[aria-pressed=true]{background:#70ffe0;z-index:2;box-shadow:0 0 0 3px #09272b,0 0 0 5px #81ffe4}
+ aside{padding:12px 14px;overflow:auto;border-left:1px solid #30434a}nav{padding:0;justify-content:space-between;margin-bottom:10px}
+ .item{border-bottom:1px solid #30434a;padding:8px 0}b{color:#ffcf71;display:block;font-size:17px}
+ p{margin:8px 0;color:#bdced0;word-break:keep-all}footer{font-size:13px;color:#bfd6d8}small{margin-left:auto}output{color:#ffb779}
+ @media(max-width:720px){main{grid-template-columns:1fr;grid-template-rows:1fr 30%}aside{border:0}header,footer{padding:7px;gap:4px}h2{font-size:15px}}
+ @media(orientation:landscape) and (max-height:470px){main{grid-template-columns:1fr min(35%,255px);grid-template-rows:1fr}aside{padding:5px 9px}header,footer{padding:4px 7px;gap:4px}h2{font-size:14px}footer{font-size:11px}} @media(max-width:480px){header{justify-content:space-between}header h2{width:100%}header button,header select{padding:4px;min-height:37px;font-size:13px}footer{font-size:11px}} </style><dialog aria-labelledby="title"><header><h2 id="title"></h2><select aria-label="표시할 층"></select>
+ <button id="minus" aria-label="축소">−</button><button id="plus" aria-label="확대">＋</button><button id="fit">전체</button><button id="close">닫기</button></header>
+ <main><section tabindex="0" aria-label="고가치 후보 지도. 방향키로 이동, 더하기·빼기로 확대·축소, 0으로 전체 보기"><div class="world"></div></section>
+ <aside><nav><button id="prev" aria-label="이전 지점">‹</button><span id="num"></span><button id="next" aria-label="다음 지점">›</button></nav><div id="items" aria-live="polite"></div><p id="info"></p><output></output></aside></main>
+ <footer><span id="coverage"></span><small>© Tarkov.dev</small></footer></dialog>`
+ const $=s=>shadow.querySelector(s),dlg=$('dialog'),box=$('section'),world=$('.world'),floor=$('select')
+ const {g,count,total}=d
+ let groups=d.groups
+ const [a,b,c,e]=g.range,ts=g.ts,W=(c-a+1)*ts,H=(e-b+1)*ts
+ $('#title').textContent=d.name+(docs?' · 운타 S2 문서':' · 고가치 생성 후보')
+ $('#coverage').textContent='전체 후보 '+total+'곳 중 '+count+'곳 표시 · 층과 도면을 확인한 위치만 표시합니다.'
+ $('#info').textContent=docs?'TarkovDocsMap 제보 위치 · 실제 생성은 달라질 수 있어요.':'칸당 '+(window.EFT_LOOT.threshold/10000)+'만 ₽ 이상 · 개당 PvE 참고가입니다. 실제 생성은 보장되지 않습니다.'
+ function updateLevels(){
+  const old=floor.value
+  const levels=g.levels.filter(l=>groups.has(l.source))
+  floor.replaceChildren(...levels.map(l=>new Option(l.title+' · '+groups.get(l.source).length+'곳',l.source)))
+  if(groups.has(old))floor.value=old
+  floor.disabled=levels.length===1
+ }
+ updateLevels()
+ if(docs){
+  dlg.classList.add('docs')
+  box.setAttribute('aria-label','운타 시즌 2 배패 문서 지도')
+  const select=document.createElement('select'),types=new Set([...groups.values()].flat().flatMap(p=>p.items[0].types))
+  select.setAttribute('aria-label','배패 문서 종류')
+  select.replaceChildren(new Option('문서 전체',''),...[...types].sort().map(k=>new Option(k,k)))
+  floor.after(select)
+  select.onchange=()=>{
+   groups=new Map()
+   for(const [key,list] of d.groups){
+    const shown=list.filter(p=>!select.value||p.items[0].types.includes(select.value))
+    if(shown.length)groups.set(key,shown)
+   }
+   $('#coverage').textContent='운타 S2 · '+(select.value||'문서 전체')+' '+[...groups.values()].flat().length+'곳'
+   updateLevels();draw()
+  }
+ }
+ let base=1,z=1,x=0,y=0,start=null,idx=-1,dots=[],points=[]
+ const clamp=(n,l,h)=>Math.max(l,Math.min(n,h))
+ function render(){
+  const w=box.clientWidth,h=box.clientHeight
+  x=clamp(x,Math.min(w/2-W*z,0),w/2);y=clamp(y,Math.min(h/2-H*z,0),h/2)
+  world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')'
+  world.style.setProperty('--inv',1/z)
+  $('#minus').disabled=z<=base;$('#plus').disabled=z>=base*12
+ }
+ function fit(){
+  const w=box.clientWidth,h=box.clientHeight
+  if(!w||!h)return
+  z=base=Math.min(w/W,h/H);x=(w-W*z)/2;y=(h-H*z)/2;render()
+ }
+ function zoom(r,u=box.clientWidth/2,v=box.clientHeight/2){
+  const n=clamp(z*r,base,base*12)
+  if(n===base)return fit()
+  x=u-(u-x)*n/z;y=v-(v-y)*n/z;z=n;render()
+ }
+ function pick(i,center=true){
+  dots[idx]?.setAttribute('aria-pressed','false')
+  idx=(i+points.length)%points.length
+  const p=points[idx]
+  dots[idx].setAttribute('aria-pressed','true')
+  $('#num').textContent=(idx+1)+' / '+points.length+' 지점'
+  if(docs){
+   const point=p.items[0],row=document.createElement('div'),title=document.createElement('b')
+   row.className='item';title.textContent=point.name;row.append(title,point.hint)
+   $('#items').replaceChildren(row)
+  }else $('#items').replaceChildren(...p.items.map(it=>{
+   const row=document.createElement('div'),price=document.createElement('b')
+   row.className='item';row.textContent=it.name;price.textContent=it.price.toLocaleString('ko-KR')+' ₽';row.append(price);return row
+  }))
+  $('aside').scrollTop=0
+  if(center){z=Math.max(z,base*3);x=box.clientWidth/2-(p.X-a*ts)*z;y=box.clientHeight/2-(p.Y-b*ts)*z;render()}
+ }
+ function draw(){
+  world.replaceChildren();$('output').textContent='';idx=-1
+  const source=floor.value
+  for(let i=a;i<=c;i++)for(let j=b;j<=e;j++){
+   const img=new Image(ts,ts)
+   img.alt='';img.style.left=(i-a)*ts+'px';img.style.top=(j-b)*ts+'px'
+   img.onerror=()=>{if(img.isConnected){$('output').textContent='일부 지도 파일을 열 수 없어 해당 지점을 숨겼습니다.';dots.forEach((dot,n)=>{if(Math.floor(points[n].X/ts)===i&&Math.floor(points[n].Y/ts)===j)dot.hidden=true})}}
+   img.src=new URL(source+'-'+i+'-'+j+'.png',root).href;world.append(img)
+  }
+  points=groups.get(source)
+  $('#prev').disabled=$('#next').disabled=points.length<2
+  dots=points.map(({X,Y,items},i)=>{
+   const dot=document.createElement('button')
+   if(docs)dot.insertAdjacentHTML('afterbegin',window.EFTIntel.icon('docs'))
+   dot.className='dot';dot.style.left=X-a*ts+'px';dot.style.top=Y-b*ts+'px'
+   dot.title=(i+1)+'번 · '+items.map(v=>v.name).join(', ');dot.setAttribute('aria-label',dot.title);dot.setAttribute('aria-pressed','false')
+   dot.onclick=()=>pick(i);world.append(dot);return dot
+  })
+  fit();pick(0,false)
+ }
+ $('#prev').onclick=()=>pick(idx-1);$('#next').onclick=()=>pick(idx+1)
+ $('#fit').onclick=fit;$('#plus').onclick=()=>zoom(1.4);$('#minus').onclick=()=>zoom(1/1.4)
+ $('#close').onclick=()=>dlg.close();floor.onchange=draw
+ box.onwheel=ev=>{if(ev.ctrlKey)return;ev.preventDefault();ev.stopPropagation();const rect=box.getBoundingClientRect();zoom(ev.deltaY<0?1.24:1/1.24,ev.clientX-rect.left,ev.clientY-rect.top)}
+ box.onpointerdown=ev=>{if(ev.button!==0||ev.target.closest('button'))return;start={id:ev.pointerId,x:ev.clientX-x,y:ev.clientY-y};box.setPointerCapture(ev.pointerId)}
+ box.onpointermove=ev=>{if(ev.pointerId!==start?.id)return;x=ev.clientX-start.x;y=ev.clientY-start.y;render()}
+ box.onlostpointercapture=()=>{start=null}
+ dlg.onkeydown=ev=>{
+  ev.stopPropagation()
+  if(!box.contains(ev.target))return
+  const actions={'+':()=>zoom(1.4),'=':()=>zoom(1.4),'-':()=>zoom(1/1.4),'0':fit,ArrowRight:()=>x-=45,ArrowLeft:()=>x+=45,ArrowUp:()=>y+=45,ArrowDown:()=>y-=45}
+  if(Object.hasOwn(actions,ev.key)){ev.preventDefault();actions[ev.key]();render()}
+ }
+ const ro=new ResizeObserver(fit)
+ dlg.onclose=()=>{ro.disconnect();host.remove();if(opened===dlg)opened=null}
+ document.body.append(host);opened=dlg;dlg.showModal();draw();ro.observe(box)
+ return true
+}
+window.EFTExtra=Object.freeze({dismiss(){if(!opened?.open)return false;opened.close();return true},available:(slug,docs=false)=>Boolean(data(slug,docs)),open})
+})()
