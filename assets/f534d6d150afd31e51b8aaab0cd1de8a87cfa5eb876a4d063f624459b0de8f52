@@ -1,0 +1,387 @@
+;(()=>{
+'use strict'
+if(window.raidNav||!window.EFT_INTEL_GEO)return
+const mobile=!!document.getElementById('terrain'), $id=id=>document.getElementById(id)
+const meta=window.EFT_INTEL_GEO, pool=window.RaidLoose||{maps:{},byItem:{}}
+const get=(k,fallback='')=>{try{return localStorage.getItem(k)??fallback}catch{return fallback}}
+const saveLocal=(k,x)=>{try{localStorage.setItem(k,String(x))}catch{}}
+const regionKey=k=>k.replace(/^ground-zero-.+/,'ground-zero').replace('night-factory','factory')
+const current=()=>mobile?region.slug:map.n, level=()=>mobile?(manualFloor||(online()&&region.slug===s.map?s.layer:'')||region.files[0]?.file||'').replace(region.files[0]?.file||'','').replace(/^-/,'')||'ground':window.eftGeo.layerId
+const mapName=k=>mobile?ref.maps.find(r=>r.slug===k)?.name||k:names[maps.findIndex(m=>m.n===k)]||k
+const itemName=id=>mobile?ref.items.find(i=>i.id===id)?.name:byId.get(id)?.n
+const floorName=(slug,id)=>window.EFTIntel?.scene(slug)?.floors.find(f=>f.id===id)?.title||'지상'
+const inMap=p=>p&&Number.isFinite(p.u)&&Number.isFinite(p.v)&&p.u>=0&&p.v>=0&&p.u<=1&&p.v<=1
+function uvOf(slug,p){
+ const g=meta.projection[regionKey(slug)]
+ if(!g||!p)return null
+ if(inMap(p))return {u:p.u,v:p.v}
+ const [[a,b],[c,d]]=g.bounds,u=(p.x-a)/(c-a),v=(p.z-b)/(d-b)
+ return g.rotation===90?{u:1-v,v:u}:{u,v}
+}
+function world(slug,p){
+ const g=meta.projection[regionKey(slug)]
+ if(!g||!inMap(p))return null
+ const [[a,b],[c,d]]=g.bounds
+ return {x:a+(c-a)*(g.rotation===90?p.v:p.u),z:b+(d-b)*(g.rotation===90?1-p.u:p.v)}
+}
+function nearestFloor(slug,p){
+ if(p.file)return p.file.replace(regionKey(slug),'').replace(/^-/,'')||'ground'
+ const inside=(n,a,b)=>n>=Math.min(a,b)&&n<=Math.max(a,b)
+ const floors=(meta.floors[regionKey(slug)]||[]).filter(f=>f.extents.some(e=>p.y>=e.height[0]&&p.y<e.height[1]&&(!e.bounds||e.bounds.some(([[a,b],[c,d]])=>inside(p.x,a,c)&&inside(p.z,b,d)))))
+ return floors.length===1?floors[0].id:'ground'
+}
+const locate=()=>{
+ if(mobile)return position()
+ const a=window.eftGeo.state(),p=a.lastPos,q=uvOf(current(),p)
+ return inMap(q)?{...q,stale:a.stale,age:a.age,time:p.time}:null
+}
+const distance=(a,b)=>a&&b?Math.hypot(a.x-b.x,a.z-b.z):Infinity
+const meters=d=>Number.isFinite(d)?Math.round(d).toLocaleString('ko')+' m':''
+function gap(p,ring){
+ if(!Array.isArray(ring)||ring.length<3)return Infinity
+ let min=Infinity,inside=false
+ for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+  const a=ring[i],b=ring[j],dx=b.x-a.x,dz=b.z-a.z
+  if((a.z>p.z)!==(b.z>p.z)&&p.x<(p.z-a.z)*dx/dz+a.x)inside=!inside
+  const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz||1)))
+  min=Math.min(min,Math.hypot(p.x-a.x-dx*t,p.z-a.z-dz*t))
+ }
+ return inside?0:min
+}
+function danger(slug,p){
+ if(!p)return ''
+ const mine=window.EFT_SPAWNS?.maps[slug]?.hazards||[]
+ const risk=mobile?window.EFT_SNIPER_ZONES?.[slug]||[]:maps.find(m=>m.n===slug)?.risk?.filter(r=>r[0]==='sniper').map(r=>r[1])||[]
+ const near=(text,d)=>d<=.001?text+' 경계·내부':d<=35?text+' '+(d<1?'1 m 이내':meters(d)):''
+ const a=Math.min(...mine.map(r=>gap(p,r.outline)))
+ const b=Math.min(...risk.map(r=>gap(p,r.map(([x,z])=>({x,z})))))
+ return [near('지뢰밭',a),near('저격 위험 구역',b)].filter(Boolean).join(' · ')
+}
+const box=(tag,cls,text)=>{
+ const e=document.createElement(tag);e.className=cls;if(text!==undefined)e.textContent=text;return e
+}
+const btn=(name,fn,cls='')=>{const b=box('button',cls,name);b.type='button';b.onclick=fn;return b}
+const holder=mobile?$id('viewport'):view
+const showMap=()=>{if(mobile){go('map');if(expanded){closeSheet();menu(false)}}else if(!tactical)navigate({preserve:true})}
+const panel=box('dialog','rn-panel'+(mobile?' rn-mobile':''))
+panel.setAttribute('aria-label','레이드 길찾기')
+const header=box('div','rn-heading'),body=box('div','rn-body'),tabs=box('div','rn-tabs')
+const trailToggle=btn('이동 기록',()=>{if(mobile){showTrail=!showTrail;saveLocal('nepr.raid.trail',showTrail?'1':'0');render()}else $id('trailBtn')?.click();populate()},'rn-trail')
+header.append(box('strong','','레이드 길찾기'),trailToggle,btn('닫기',()=>panel.close(),'rn-close'))
+panel.append(header,tabs,body);document.body.append(panel)
+const warning=box('div','rn-warning');warning.hidden=true;warning.setAttribute('role','status')
+const dots=box('canvas','rn-overlay');dots.setAttribute('aria-hidden','true')
+const tag=box('div','rn-target');tag.hidden=true
+const label=box('span',''),counter=box('small',''),prev=btn('‹',()=>move(-1)),nextB=btn('›',()=>move(1)),dismiss=btn('×',clear)
+prev.setAttribute('aria-label','이전 후보');nextB.setAttribute('aria-label','다음 후보');dismiss.setAttribute('aria-label','표시 지우기')
+tag.append(label,counter,prev,nextB,dismiss)
+holder.append(dots,tag,warning)
+let group=[],cursor=0,routePoints=[],showTrail=get('nepr.raid.trail')!=='0',lastCapture='',lastRaid='',lastSlug='',lastWarning='',filterChange=false,tabName='quest',savedPose=null,targetPose=null
+const rank=(slug,rows)=>{
+ const a=slug===current()?world(slug,locate()):null
+ return rows.map(p=>({...p,d:distance(a,world(slug,p))})).sort((a,b)=>a.d-b.d)
+}
+function candidates(id,slug){
+ if(typeof id!=='string'||!/^[0-9a-f]{24}$/.test(id))return []
+ return Object.entries(pool.byItem[id]||{}).filter(([k,v])=>(!slug||slug===k)&&v.length)
+  .map(([k,v])=>({slug:k,name:mapName(k),count:v.length}))
+  .sort((a,b)=>Number(b.slug===current())-Number(a.slug===current())||b.count-a.count||a.name.localeCompare(b.name,'ko'))
+}
+function showItem(id,slug){
+ const key=candidates(id,slug)[0]?.slug
+ if(!key)return false
+ const rows=pool.byItem[id][key].map(n=>{
+  const [x,z,f]=pool.maps[key][n]
+  return {...uvOf(key,{x:x/10,z:z/10}),floor:meta.floors[regionKey(key)]?.[f-1]?.id||'ground',kind:'loot',name:itemName(id)||'아이템',slug:key}
+ }).filter(inMap)
+ if(!rows.length)return false
+ return focusRows(rank(key,rows),0)
+}
+function currentRows(kind){
+ const slug=current(),rows=[]
+ if(!meta.projection[regionKey(slug)])return rows
+ if(kind==='exit'){
+  for(const r of (mobile?exits():available())){
+    const q=uvOf(slug,r)
+    if(inMap(q))rows.push({...q,slug,name:r.n||r.name,detail:mobile?r.cost:cost(r),kind,floor:'ground'})
+  }
+ }else{
+  const list=mobile?(window.raidProgress?.()?.quests??(online()?s.quests||[]:[])):tasks.filter(questDesk.active).map(t=>({id:t.id,name:t.n,objectiveIds:questDesk.remaining(t).map(o=>o.id),points:questDesk.points(t)}))
+  for(const task of list){
+   const add=(p,detail)=>{
+    const q=uvOf(slug,p)
+    if(!inMap(q)||rows.some(r=>r.id===task.id&&Math.abs(r.u-q.u)+Math.abs(r.v-q.v)<.00015))return
+    rows.push({...q,name:task.name,kind,detail,id:task.id,slug,floor:nearestFloor(slug,p)})
+   }
+   const q=window.QuestAtlas?.tasks.find(t=>t.id===task.id)
+   for(const o of q?.objectives||[])if(task.objectiveIds?.includes(o.id))
+    for(const p of o.points||[])if(p.slug===slug)add(p,o.text)
+   if(!mobile||s.map===slug)for(const p of task.points||[])add(p,p.text||'진행 중인 임무 지점')
+  }
+ }
+ return rank(slug,rows)
+}
+function open(kind){
+ tabName=['quest','exit','farm'].includes(kind)?kind:'quest'
+ populate()
+ if(!panel.open)panel.showModal()
+ return true
+}
+function back(){
+ if(panel.open){panel.close();return true}
+ if(group.length){clear();return true}
+ return false
+}
+function populate(){
+ const key=current(),p=locate()
+ tabs.replaceChildren(...[['quest','목표'],['exit','탈출구'],['farm','파밍']].map(([id,n])=>{
+  const b=btn(n,()=>{tabName=id;populate()});b.setAttribute('aria-pressed',String(tabName===id));return b
+ }))
+ trailToggle.setAttribute('aria-pressed',String(mobile?showTrail:route))
+ const suffix=p?(p.stale?'이전 위치':'마지막 확인 위치')+' 기준 · 수평 직선거리':'위치 조회 후 가까운 순서로 표시'
+ body.replaceChildren(box('h3','',mapName(key)),box('p','rn-sub',suffix))
+ if(!meta.projection[regionKey(key)]){body.append(box('p','rn-info','이 지도는 거리 계산을 지원하지 않아요.'));return}
+ if(tabName==='farm'){
+  const items=window.raidPlan?.items?.()||[]
+  const available=items.filter(it=>it.count>0&&candidates(it.id,key).length)
+  body.append(box('p','rn-info','파밍 목록 중 이 지도에 바닥 생성 후보가 있는 품목이에요. 실제 생성 여부는 알 수 없어요.'))
+  for(const a of available)body.append(row(itemName(a.id),a.unknown?'보유량 미확인':'남은 수량 '+a.count,candidates(a.id,key)[0].count+'곳',()=>showItem(a.id,key)))
+  if(!available.length)body.append(box('p','rn-empty','이 지역에서 찾을 수 있는 목록 품목이 없어요.'))
+ }else{
+  const list=currentRows(tabName)
+  if(!list.length)body.append(box('p','rn-empty',tabName==='quest'?'이 지역에 표시할 진행 임무 좌표가 없어요.':'표시 가능한 탈출구 좌표가 없어요.'))
+  if(tabName==='exit'&&list.length)body.append(box('p','rn-info','후보 위치만 표시해요. 게임에서 O를 두 번 눌러 탈출 가능 여부를 확인하세요.'))
+  list.forEach((r,i)=>body.append(row(r.name,[r.kind==='quest'?floorName(key,r.floor):'',r.detail].filter(Boolean).join(' · '),meters(r.d),()=>focusRows(list,i))))
+ }
+ body.scrollTop=0
+}
+function row(title,detail,value,fn){
+ const b=btn('',fn,'rn-row'),t=box('span','',title)
+ if(detail)t.append(box('small','',detail))
+ b.append(t,box('b','',value));return b
+}
+function clear(){const restore=mobile&&group.length&&online()&&current()!==s.map;group=[];targetPose=null;tag.hidden=true;if(restore)refreshMap();else render()}
+function focusRows(rows,i){
+ if(!rows[i])return false
+ panel.close()
+ group=rows;cursor=i
+ const r=rows[i]
+ if(mobile){
+  questUI.reset();showMap()
+  if(current()!==r.slug)pickRegion(ref.maps.find(m=>m.slug===r.slug))
+ }else if(current()!==r.slug){
+   const sel=$id('mapSel');sel.value=String(maps.findIndex(m=>m.n===r.slug));sel.dispatchEvent(new Event('change',{bubbles:true}))
+ }
+ group=rows;cursor=i;move(0)
+ return true
+}
+function move(n){
+ if(!group.length)return
+ cursor=(cursor+n+group.length)%group.length
+ const r=group[cursor];targetPose=r
+ if(mobile){
+  const base=region.files[0]?.file
+  const file=base+(r.floor==='ground'?'':'-'+r.floor)
+  manualFloor=region.files.some(f=>f.file===file)?file:''
+  mobileIntel.dismiss();autoFill=false
+  refreshMap()
+ }else {
+  if($id('tools')?.open)$id('tools').close()
+  window.eftGeo.setFloor(r.floor)
+ }
+ requestAnimationFrame(focusPending)
+}
+function focusPending(){
+ const r=targetPose
+ if(!r||current()!==r.slug)return
+ const pic=mobile?terrain:photo
+ if(!pic.complete||!pic.naturalWidth||!holder.clientWidth)return
+ if(!mobile&&!tactical)return
+ targetPose=null
+ if(mobile){zoom=Math.max(zoom,3.4);resizeCenter=r;redraw()}
+ else{
+   scale=Math.max(scale,Math.min(view.clientWidth/photo.naturalWidth,view.clientHeight/photo.naturalHeight)*3.4)
+   px=view.clientWidth/2-r.u*photo.naturalWidth*scale;py=view.clientHeight/2-r.v*photo.naturalHeight*scale;transform()
+ }
+ render()
+}
+let lastState='',manualFull=false,ownedFull=false,autoSession='',exitCount=0,activeAlert=''
+function syncRaid(){
+ if(!mobile)return
+ const data=s||{}
+ if(!online()){if(data.phase==='offline'&&data.game===false)finish();return}
+ if(data.phase==='raid'&&data.game!==false){
+  exitCount=0
+  const token=String(data.raid||'active')
+  if(autoSession!==token){autoSession=token;manualFull=false;routePoints=[];lastCapture='';warning.hidden=true}
+  if(get('raidAutoFull')==='0'){if(ownedFull)manualFull=true;ownedFull=false;return}
+  if(manualFull||ownedFull||expanded||document.querySelector('dialog[open]')||document.hidden||page!=='map')return
+  ownedFull=true;expandMap(true)
+ }else if(['offline','ended','idle','menu','loading'].includes(data.phase)||data.game===false)finish()
+ else if(data.phase==='unknown'&&autoSession&&!data.raid&&++exitCount>=3)finish()
+ function finish(){
+   if(!autoSession)return
+   autoSession='';exitCount=0;routePoints=[];lastCapture='';warning.hidden=true
+   if(ownedFull&&expanded&&!manualFull&&get('raidAutoFull')!=='0')expandMap(false)
+   ownedFull=false;manualFull=false
+ }
+}
+function manual(){if(mobile&&autoSession){manualFull=true;ownedFull=false}}
+const pref=(key,slug=current())=>'nepr.raid.map.'+slug+'.'+key
+const filterSelector=mobile?'#intelLayers button[data-intel]':'#intelBar button[data-intel]'
+const defaultFilters=Object.fromEntries([...document.querySelectorAll(filterSelector)].map(b=>[b.dataset.intel,mobile?get('nepr.map.'+b.dataset.intel)!=='0':store.mapIntel?.[b.dataset.intel]!==false]))
+const picks=mobile?['lootPick','docType']:['intelItem','intelDoc']
+let filterStamp=''
+function applyFilters(){
+ if(filterChange)return
+ const k=current(),key=k+'/'+level()
+ if(key===filterStamp||(!mobile&&!tactical))return
+ filterStamp=key
+ requestAnimationFrame(()=>{
+  if(current()!==k||!mobile&&!tactical)return
+  filterChange=true
+  try{
+   for(const id of picks){
+    const node=$id(id),v=get(pref(id))
+    if(node&&node.value!==v&&[...node.options].some(o=>o.value===v)&&!v.startsWith('floor/')){
+      node.value=v;node.dispatchEvent(new Event('change',{bubbles:true}))
+    }
+   }
+   for(const b of document.querySelectorAll(filterSelector)){
+    const name=b.dataset.intel
+    if(b.disabled||!b.hasAttribute('aria-pressed'))continue
+    if(mobile&&!['docs','loot'].includes(name)&&b.querySelector('small')?.textContent==='↕')continue
+    const expected=get(pref(name),defaultFilters[name]?'1':'0')==='1'
+    if((b.getAttribute('aria-pressed')==='true')!==expected)b.click()
+   }
+  }finally{filterChange=false}
+ })
+}
+document.addEventListener('click',e=>{
+ if(filterChange)return
+ const b=e.target.closest(filterSelector)
+ if(b)saveLocal(pref(b.dataset.intel),b.getAttribute('aria-pressed')==='true'?1:0)
+ if(e.target.closest('#plus,#minus,#fit'))saveCamera()
+ if(mobile&&e.target.closest('#mapExpand,#mapRestore,[data-go="rewards"]'))manual()
+})
+document.addEventListener('change',e=>{
+ if(!filterChange&&picks.includes(e.target.id)&&!e.target.value.startsWith('floor/'))saveLocal(pref(e.target.id),e.target.value)
+})
+let saveCall=0
+function saveCamera(){
+ const slug=current()
+ clearTimeout(saveCall)
+ saveCall=setTimeout(()=>{
+  if(current()!==slug||(!mobile&&!tactical)||!holder.clientWidth||!holder.clientHeight)return
+  const pos=mobile?cameraCenter():{u:(view.clientWidth/2-px)/(scale*photo.naturalWidth),v:(view.clientHeight/2-py)/(scale*photo.naturalHeight)}
+  const ratio=mobile?zoom:scale/Math.min(view.clientWidth/photo.naturalWidth,view.clientHeight/photo.naturalHeight)
+  if(!inMap(pos)||!Number.isFinite(ratio))return
+  saveLocal(pref('view'),JSON.stringify({u:pos.u,v:pos.v,ratio}))
+ },100)
+}
+let moved=false
+holder.addEventListener('pointermove',e=>{if(e.buttons)moved=true})
+holder.addEventListener('pointerup',()=>{if(moved)saveCamera();moved=false})
+holder.addEventListener('wheel',saveCamera,{passive:true})
+function restoreCamera(){
+ const k=current()
+ if(savedPose!==k||targetPose||group.length||!holder.clientWidth||(!mobile&&!tactical))return
+ savedPose=null
+ if(mobile&&questUI.selected()||!mobile&&target)return
+ try{
+  const p=JSON.parse(get(pref('view'),'null'))
+  if(!inMap(p)||!Number.isFinite(p.ratio)||p.ratio<.7)return
+  if(mobile){zoom=Math.min(10,p.ratio);resizeCenter=p;autoFill=false;redraw()}
+  else{
+   scale=Math.min(6,p.ratio*Math.min(view.clientWidth/photo.naturalWidth,view.clientHeight/photo.naturalHeight))
+   px=view.clientWidth/2-p.u*scale*photo.naturalWidth;py=view.clientHeight/2-p.v*scale*photo.naturalHeight;transform()
+  }
+ }catch{}
+}
+function updateCapture(k,p){
+ const anchor=world(k,p)
+ if(!p||!anchor){warning.hidden=true;lastWarning='';if(mobile&&online()&&k===s.map&&!s.pos){routePoints=[];lastCapture=''}return}
+ const token=k+'/'+p.u+'/'+p.v+'/'+(p.time||'')
+ if(token!==lastCapture){
+  lastCapture=token
+  if(mobile&&region.slug===s.map&&!p.stale){routePoints.push({u:p.u,v:p.v,floor:s.layer||region.files[0]?.file});if(routePoints.length>40)routePoints.shift()}
+  activeAlert=danger(k,anchor)
+ }
+ const msg=activeAlert?(p.stale?'이전 위치 · ':'마지막 위치 · ')+activeAlert:''
+ if(lastWarning!==msg){warning.textContent=msg;lastWarning=msg}
+ warning.hidden=!msg
+}
+function render(){
+ const key=current()
+ if(key!==lastSlug){
+  lastSlug=key;routePoints=[];lastCapture='';filterStamp='';savedPose=key
+  if(group.length&&group[cursor].slug!==key){group=[];targetPose=null}
+ }
+ const p=locate()
+ updateCapture(key,p)
+ if(!mobile&&tactical===false){tag.hidden=true;dots.hidden=true;filterStamp='';return}
+ applyFilters()
+ if(savedPose&&((mobile&&terrain.complete&&terrain.naturalWidth)||(!mobile&&photo.complete&&photo.naturalWidth)))requestAnimationFrame(restoreCamera)
+ const w=holder.clientWidth,h=holder.clientHeight
+ if(!w||!h)return
+ const x=mobile?x0:px,y=mobile?y0:py,width=mobile?mw:photo.naturalWidth*scale,height=mobile?mh:photo.naturalHeight*scale
+ const point=group[cursor]
+ tag.hidden=!point
+ if(point){
+   const d=meters(distance(world(key,p),world(key,point)))
+   label.textContent=(point.kind==='loot'?'출현 후보 · ':'')+point.name+' · '+floorName(key,point.floor)+(d?' · '+d:'')
+   counter.textContent=group.length>1?(cursor+1)+'/'+group.length:''
+   label.title=label.textContent
+   prev.hidden=nextB.hidden=group.length<2
+ }
+ const path=mobile&&showTrail&&routePoints.length>1
+ if(!point&&!path){dots.hidden=true;lastState='';return}
+ const id=[key,x,y,width,height,w,h,level(),lastCapture,cursor,point?.u,point?.v,group.length,routePoints.length,showTrail].join('|')
+ if(lastState===id&&!dots.hidden)return
+ lastState=id;dots.hidden=false
+ const dpr=Math.min(window.devicePixelRatio||1,2)
+ dots.width=Math.round(w*dpr);dots.height=Math.round(h*dpr)
+ const c=dots.getContext('2d');if(!c)return
+ c.scale(dpr,dpr)
+ const X=r=>x+r.u*width,Y=r=>y+r.v*height
+ if(path){
+  c.strokeStyle='#7ef0ff';c.lineWidth=2.5;c.setLineDash([4,5]);c.beginPath()
+  for(let i=1;i<routePoints.length;i++){
+   const a=routePoints[i-1],b=routePoints[i]
+   if(a.floor!==b.floor||a.floor+'.svg'!==file)continue
+   c.moveTo(X(a),Y(a));c.lineTo(X(b),Y(b))
+  }
+  c.stroke();c.setLineDash([])
+ }
+ if(point){
+  c.lineWidth=2;c.strokeStyle='#081816';c.fillStyle='#fcdd78'
+  for(const r of group){
+   if(r.floor!==level()||r===point||point.kind!=='loot')continue
+   c.beginPath();c.arc(X(r),Y(r),4,0,Math.PI*2);c.fill();c.stroke()
+  }
+  if(point.floor===level()){
+   c.strokeStyle='#132021';c.lineWidth=6;c.beginPath();c.arc(X(point),Y(point),15,0,Math.PI*2);c.stroke()
+   c.strokeStyle='#ffdf86';c.lineWidth=3;c.stroke()
+   c.beginPath();c.arc(X(point),Y(point),3,0,Math.PI*2);c.fill()
+  }
+ }
+}
+function exitDistance(q){
+ const k=current()
+ return meters(distance(world(k,locate()),world(k,q)))
+}
+if(!mobile){
+ const original=paintMap
+ paintMap=function(...args){const r=original.apply(this,args);render();return r}
+ photo.addEventListener('load',()=>requestAnimationFrame(()=>{focusPending();render()}))
+ window.addEventListener('eft-raid',()=>{routePoints=[];lastCapture='';render()})
+}else{
+ terrain.addEventListener('load',()=>requestAnimationFrame(focusPending))
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncRaid()})
+}
+window.raidNav={focusRows,open,back,showItem,candidates,render,manual,syncRaid,exitDistance,
+ get preview(){return group[cursor]?.slug||''},
+ get assisted(){return ownedFull},
+ stopPreview:()=>{if(group.length)clear()}}
+requestAnimationFrame(()=>{if(mobile)syncRaid();render()})
+})()
