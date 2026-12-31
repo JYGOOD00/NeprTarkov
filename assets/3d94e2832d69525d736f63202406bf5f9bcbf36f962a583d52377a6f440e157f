@@ -1,0 +1,252 @@
+// PvE guide editor. Source values and device overrides never write to the game.
+;(()=>{
+'use strict'
+const host=window.NeprPveDesktop, pc=typeof host==='function'
+const $=id=>document.getElementById(id)
+if($('pveDialog')||!(pc?$('neprTools'):$('pveMobile')))return
+const css=document.createElement('style')
+css.textContent=`
+#pveDialog{box-sizing:border-box;position:fixed;inset:0;margin:auto;max-width:96vw;width:715px;height:min(850px,92dvh);max-height:94dvh;background:#10191e;color:#f0f6f6;border:1px solid #35474f;border-radius:17px;padding:0;text-align:left;overflow:hidden;z-index:100000;box-shadow:0 15px 56px #0009;font:14px/1.45 system-ui,"Malgun Gothic",sans-serif;letter-spacing:0;word-break:keep-all}
+#pveDialog[open]{display:flex;flex-direction:column}
+#pveDialog::backdrop{background:#020709b8}
+#pveDialog *{box-sizing:border-box}
+#pveDialog .pvHead,#pveDialog .pvLine,#pveDialog .pvBtns{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+#pveDialog .pvHead{padding:17px 20px;border-bottom:1px solid #2a3a41;flex-wrap:nowrap}
+#pveDialog .pvHead strong{font-size:21px;letter-spacing:-.6px;color:#eff8f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pveDialog .pvHead b{font-size:12px;letter-spacing:1px;color:#80f4da}
+#pveDialog .pvHead button{margin-left:auto}
+#pveDialog button,#pveDialog input,#pveDialog select{background:#1c2b33;color:#dce9eb;font:inherit;line-height:1.35;border:1px solid #354952;padding:9px 13px;border-radius:8px;min-height:37px;min-width:0;width:auto;height:auto;white-space:normal;cursor:pointer;flex:none}
+#pveDialog button:hover,#pveDialog button:focus-visible,#pveDialog input:focus,#pveDialog select:focus{outline:1px solid #65dec8}
+#pveDialog button[aria-pressed=true],#pveDialog .pvSave{background:#77efd1;color:#042421;border-color:#77efd1;font-weight:750}
+#pveDialog button[disabled]{opacity:.6;cursor:default}
+#pveDialog .pvMain{padding:14px 20px 24px;overflow-y:auto;min-height:0;overscroll-behavior:contain;flex:1}
+#pveDialog p,#pveDialog small{color:#aeC1c9;font-size:13px;margin:0;line-height:1.6}
+#pveDialog .pvCard{border:1px solid #2c4b4b;background:#102829;border-radius:11px;padding:12px 14px;margin-bottom:14px}
+#pveDialog .pvCard b{color:#acf3df;font-size:15px}
+#pveDialog .pvGold{color:#ffce8d}
+#pveDialog .pvNote{margin:6px 0}
+#pveDialog a{color:#8febdc;text-decoration:underline}
+#pveDialog .pvBtns{gap:6px}
+#pveDialog .pvBtns button{padding:8px 11px;font-size:13px}
+#pveDialog #pvTabs{display:flex;gap:6px;padding:12px 20px 0;flex-wrap:nowrap}
+#pveDialog #pvTabs button{flex:1;padding:8px 3px}
+#pveDialog .pvLine{flex-wrap:nowrap;gap:13px;padding:13px 0;border-bottom:1px solid #29393e}
+#pveDialog .pvLine strong{font-size:15px;color:#e9f5f4;letter-spacing:-.2px}
+#pveDialog .pvIntro{flex:1;min-width:0;overflow-wrap:anywhere}
+#pveDialog .pvLine small{display:block;font-size:12px;line-height:1.6}
+#pveDialog .pvLine .pvValue{color:#90efd9;text-align:right;font-size:17px;font-variant-numeric:tabular-nums;max-width:38%;overflow-wrap:anywhere}
+#pveDialog .pvLine .pvUn{color:#98a8ae;font-size:14px}
+#pveDialog .pvLine .pvMine{color:#ffcf8e}
+#pveDialog .pvHow{border-bottom:1px solid #364852;padding:10px 0 16px}
+#pveDialog .pvHow input,#pveDialog .pvHow select,#pveDialog #pvSearch{display:block;background:#091215;width:100%;margin:8px 0;font-size:16px}
+#pveDialog .pvHow label{display:block;color:#ebeeee}
+#pveDialog #pvInfo:empty{display:none}
+#pveDialog #pvInfo{font-size:13px;padding:8px 20px;color:#ffcf8e;background:#30291f}
+#pveDialog #pvProgress button{flex:1}
+#pveDialog #pvProgress{margin:4px 0 13px}
+#pveDialog .pvRule{height:1px;background:#314049;margin:10px 0}
+@media(max-width:600px){#pveDialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border:0;border-radius:0}
+#pveDialog .pvMain{padding:13px 15px max(24px,env(safe-area-inset-bottom))}
+#pveDialog .pvHead{padding:12px 15px}#pveDialog .pvHead strong{font-size:18px}
+#pveDialog #pvTabs{padding:10px 15px 0}
+#pveDialog .pvLine{gap:9px}#pveDialog .pvLine .pvValue{font-size:15px}
+#pveDialog .pvLine small{font-size:11.5px}
+#pveDialog button{padding:9px 10px;min-height:40px}#pveDialog #pvProgress button{padding:8px 4px}}
+`
+document.head.append(css)
+const dlg=document.createElement('dialog')
+dlg.id='pveDialog';dlg.setAttribute('aria-labelledby','pvTitle')
+dlg.innerHTML='<div class="pvHead"><b>PvE</b><strong id="pvTitle">캐릭터 정보</strong><button id="pvClose">닫기</button></div><div id="pvTabs"></div><div id="pvInfo" role="status"></div><div class="pvMain" id="pvMain"><div id="pvAbout"></div><div id="pvProgress" class="pvBtns"></div><p id="pvSource"></p><div id="pvSearchBox"></div><div id="pvList"></div></div>'
+document.body.append(dlg)
+const node=(parent,tag,txt,cls='')=>{const e=document.createElement(tag);e.textContent=txt;e.className=cls;parent.append(e);return e}
+const button=(parent,label,click,cls='')=>{const b=node(parent,'button',label,cls);b.type='button';b.onclick=click;return b}
+const stats={level:'캐릭터 레벨',xp:'누적 경험치',faction:'소속 진영',prestige:'프레스티지',edition:'게임 에디션',achievements:'달성 업적 수',rub:'루블 ₽',usd:'달러 $',eur:'유로 €'}
+const sellers={prapor:'프라퍼',therapist:'테라피스트',fence:'펜스',skier:'스키어',peacekeeper:'피스키퍼',mechanic:'메카닉',ragman:'래그맨',jaeger:'예거',ref:'레프',lightkeeper:'등대지기'}
+const names={Strength:'근력',Endurance:'지구력',Health:'건강',Vitality:'활력',Attention:'주의력',Perception:'인지력',Metabolism:'신진대사',Immunity:'면역력',StressResistance:'스트레스 저항',Intellect:'지능',Memory:'기억력',Charisma:'카리스마',Search:'수색',Surgery:'수술',HideoutManagement:'은신처 관리',Crafting:'제작',AimDrills:'조준 훈련',Pistol:'권총',Revolver:'리볼버',SMG:'기관단총',Assault:'돌격소총',Shotgun:'산탄총',Sniper:'저격소총',DMR:'지정사수소총',LMG:'경기관총',HMG:'중기관총',Melee:'근접 무기',Throwing:'투척',CovertMovement:'은밀 이동',ProneMovement:'포복 이동',RecoilControl:'반동 제어',MagDrills:'탄창 훈련',WeaponTreatment:'무기 관리',WeaponModding:'무기 개조',AdvancedModding:'고급 개조',LightVests:'경갑',HeavyVests:'중갑',NightOps:'야간 작전',Lockpicking:'자물쇠 따기',FirstAid:'응급 처치',FieldMedicine:'야전 의학',Launcher:'발사기',AttachedLauncher:'부착형 발사기',TroubleShooting:'기능 고장 대처',Sniping:'저격',SilentOps:'은밀 작전',Barter:'물물교환',Auctions:'경매',Freetrading:'자유 거래',Cleanoperations:'클린 작전',Shadowconnections:'암시장 인맥',Taskperformance:'임무 수행'}
+const opts={edition:['Standard','Left Behind','Prepare for Escape','Edge of Darkness','Unheard','Unheard + EOD'],faction:['Usec','Bear','Savage']}
+const wallet=k=>['rub','usd','eur'].includes(k),rep=k=>k.startsWith('rep.'),skill=k=>k.startsWith('skill.')
+const label=k=>stats[k]||(rep(k)?sellers[k.slice(4)]:(names[k.slice(6)]||k.slice(6)))
+const bounds=k=>rep(k)?[-100,100,.01]:skill(k)?[0,51,1]:wallet(k)?[0,99999999999,1]:k==='level'?[1,100,1]:[0,k==='xp'?2147483647:k==='achievements'?99999:100,1]
+function valid(k,v){
+ if(!Object.hasOwn(stats,k)&&!(rep(k)&&Object.hasOwn(sellers,k.slice(4)))&&!/^skill\.[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(k))return false
+ if(opts[k])return opts[k].includes(v)
+ const [min,max,step]=bounds(k)
+ return Number.isFinite(v)&&v>=min&&v<=max&&(step===1?Number.isInteger(v):+v.toFixed(2)===v)
+}
+const fmt=(k,v)=>v==null?'미확인':k==='faction'?v.toUpperCase():rep(k)?v.toFixed(2):typeof v==='number'?(k==='level'||skill(k)?'Lv. ':'')+v.toLocaleString('ko-KR'):v
+const when=t=>Number.isSafeInteger(t)&&t>0?new Date(t).toLocaleString('ko-KR',{year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'시각 미확인'
+const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}}
+const keep=()=>localStorage.getItem('keepRaidProgress')!=='0'
+const cacheKey='nepr.pve.last',mobileKey='nepr.pve.connected',offlineKey='nepr.pve.standalone',slotKey='nepr.pve.owner'
+let state={},local={},tab=0,editing='',search='',pending=false,lastScan=0,link=false,stamp='',lastSeen=0
+const manualKey=()=>typeof paired!=='undefined'&&paired?mobileKey:offlineKey
+const message=s=>$('pvInfo').textContent=s
+function loadPhone(){
+ if(pc)return
+ if(!link)state=manualKey()===mobileKey&&keep()?read(cacheKey,{}):{}
+ local=read(manualKey(),{})
+}
+function forget(){
+ if(pc)return
+ localStorage.removeItem(mobileKey);localStorage.removeItem(cacheKey);localStorage.removeItem(slotKey)
+ stamp='';lastSeen=0;link=false;loadPhone();editing='';if(dlg.open)render()
+}
+if(!pc){
+ loadPhone()
+ window.NeprPveDetach=forget
+ window.NeprPveReceive=p=>{
+  if(!p||!/^[a-z0-9]{16}$/.test(p.slot)||!Array.isArray(p.entries)){link=false;return}
+  const val=JSON.stringify(p);link=true;lastSeen=Date.now()
+  if(stamp===val&&state.slot===p.slot)return
+  const owner=state.slot||localStorage.getItem(slotKey)
+  if(owner&&p.slot!==owner)forget()
+  link=true;stamp=val;state=p
+  if(keep())try{localStorage.setItem(cacheKey,val)}catch{}
+  if(Object.keys(local).length)try{localStorage.setItem(slotKey,p.slot)}catch{}
+  if(dlg.open&&!editing)render()
+ }
+ $('keepRaidProgress')?.addEventListener('change',()=>{if(!keep()){localStorage.removeItem(cacheKey);if(!link)state={}}})
+}
+function remote(k){return state.entries?.find?.(x=>x.key===k&&valid(k,x.value))}
+function effective(k){return !pc&&Object.hasOwn(local,k)&&valid(k,local[k]?.value)?local[k]:remote(k)}
+function origin(row){
+ if(!row)return '미확인'
+ if(row.source==='local')return '직접 입력 · 이 기기'
+ if(row.source==='manual')return pc?'직접 입력':'PC 직접 입력'
+ if(row.key==='level')return 'Tarkov.dev · 경험치 환산'
+ return row.source==='scan'?'게임 화면 인식':row.source==='inferred'?'공개 프로필 추정':'Tarkov.dev'
+}
+function method(k){
+ if(rep(k))return '상인 거래 화면의 우호도 수치를 화면에서 판독해요. 상인 충성도 단계와 다릅니다.'
+ if(wallet(k))return '게임 화면의 통화별 잔액을 판독해요. 거래 후 이전 잔액이 남을 수 있어요.'
+ if(skill(k))return '공개 PvE 프로필의 스킬 진행 수치를 레벨로 환산해요. '+k.slice(6)
+ return ({level:'공개 PvE 누적 경험치를 레벨별 요구 경험치와 비교해 계산해요. 직접 수정한 경험치와 레벨은 각각 관리해요.',xp:'Tarkov.dev가 마지막으로 확인한 PvE 캐릭터의 누적 경험치예요.',faction:'공개 PvE 캐릭터의 소속 진영을 표시해요.',prestige:'공개 PvE 프로필의 프레스티지 횟수예요.',edition:'공개 배지로 추정할 수 있을 때만 표시해요. 구매 내역을 직접 조회하지 않아요.',achievements:'공개 PvE 프로필에 기록된 달성 업적 개수예요.'})[k]
+}
+async function act(op,values){
+ if(pending)return
+ pending=true;message(op==='edit'?'저장 중…':'공개 프로필 확인 중…')
+ const slot=state.slot
+ try{
+  if(pc){state=await host({op,slot,values});if(state.changed&&op==='edit')throw Error('캐릭터를 다시 확인하세요.')}
+  else{
+   const next={...local}
+   for(const [key,value] of Object.entries(values)){
+    if(value===null)delete next[key]
+    else next[key]={key,value,source:'local',at:Date.now()}
+   }
+   if(manualKey()===mobileKey&&state.slot)localStorage.setItem(slotKey,state.slot)
+   localStorage.setItem(manualKey(),JSON.stringify(next));local=next
+  }
+  editing='';message(op==='edit'?'가이드에 반영했어요.':'');render()
+ }catch(e){message('처리하지 못했어요. 연결과 입력값을 확인하세요.')}
+ finally{pending=false}
+}
+function edit(k,parent,old){
+ const box=node(parent,'div','','pvHow')
+ node(box,'p',method(k))
+ const auto=pc?state.screen?.[k]||state.automatic?.[k]:remote(k)
+ if(auto)node(box,'small','복원값 · '+fmt(k,auto.value)+' · '+origin(auto)+' · '+when(auto.at))
+ const field=node(box,'label',label(k)+' 직접 입력')
+ const input=node(field,opts[k]?'select':'input','')
+ input.id='pvInput'
+ if(opts[k]){
+  node(input,'option','선택하세요').value=''
+  for(const opt of opts[k])node(input,'option',fmt(k,opt)).value=opt
+ }else{
+  const [min,max,step]=bounds(k)
+  input.type='number';input.min=min;input.max=max;input.step=step;input.inputMode=rep(k)?'decimal':'numeric'
+  input.placeholder=min+' ~ '+max.toLocaleString('ko-KR')
+ }
+ input.value=old?.value??''
+ const controls=node(box,'div','','pvBtns')
+ const save=button(controls,'저장',()=>{
+  const raw=input.value.trim(),v=opts[k]?raw:Number(raw)
+  if(!raw||!valid(k,v)||!input.checkValidity()){message('허용 범위 안에서 값을 입력해 주세요.');input.focus();return}
+  act('edit',{[k]:v})
+ },'pvSave')
+ if(old?.source===(pc?'manual':'local'))button(controls,'자동 복원',()=>act('edit',{[k]:null}))
+ button(controls,'취소',()=>{editing='';message('');list()})
+ input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();save.click()}}
+ requestAnimationFrame(()=>{if(dlg.open&&input.isConnected){input.focus({preventScroll:true});box.scrollIntoView({block:'nearest'})}})
+}
+function list(){
+ const parent=$('pvList');parent.replaceChildren()
+ const keys=tab===0?Object.keys(stats):tab===1?[...new Set([...Object.keys(names).map(x=>'skill.'+x),...(state.entries??[]).filter(x=>typeof x?.key==='string'&&skill(x.key)&&valid(x.key,x.value)).map(x=>x.key)])]:Object.keys(sellers).map(x=>'rep.'+x)
+ for(const k of keys){
+  if(tab===1&&!(label(k)+k).toLowerCase().includes(search.trim().toLowerCase()))continue
+  const old=effective(k),line=node(parent,'div','','pvLine');line.dataset.key=k
+  const intro=node(line,'div','','pvIntro')
+  node(intro,'strong',label(k))
+  const mine=old?.source===(pc?'manual':'local')
+  node(intro,'small',old?origin(old)+' · '+when(old.at):(wallet(k)||rep(k)?'화면 인식 또는 직접 입력':'공개 프로필 또는 직접 입력'),mine?'pvMine':'')
+  node(line,'b',fmt(k,old?.value),'pvValue '+(old?mine?'pvMine':'':'pvUn'))
+  const b=button(line,editing===k?'접기':old?'수정':'입력',()=>{editing=editing===k?'':k;message('');list()})
+  b.setAttribute('aria-label',label(k)+' '+b.textContent);b.disabled=!!state.changed
+  if(editing===k)edit(k,parent,old)
+ }
+ if(!parent.children.length)node(parent,'p','일치하는 항목이 없어요.')
+}
+function render(){
+ const about=$('pvAbout');about.replaceChildren()
+ $('pvTitle').textContent=pc&&state.nickname?state.nickname+' · 캐릭터 정보':'캐릭터 정보'
+ const card=node(about,'div','','pvCard')
+ if(pc){
+  node(card,'b',state.enabled?'Tarkov.dev · PvE 연결됨':'PvE 공개 프로필')
+  if(state.checkedAt)node(card,'p','자료 갱신 '+when(state.updatedAt)+' · 조회 '+when(state.checkedAt),'pvNote')
+  if(state.issue)node(card,'p',state.issue,'pvGold')
+  node(card,'p',state.enabled?'가이드가 열려 있으면 1시간마다 확인해요. 게임과 다르면 프로필을 열고 다시 조회하세요.':'연결하면 Steam의 PvE 선택 기록에서 계정 번호만 읽어 Tarkov.dev에 조회해요. BSG 로그인 정보는 사용하지 않아요.','pvNote')
+  const controls=node(card,'div','','pvBtns')
+  if(state.enabled){
+   button(controls,'다시 조회',()=>act('refresh'),'pvSave')
+   button(controls,'자동 조회 끄기',()=>act('disable'))
+  }else button(controls,state.changed?'새 캐릭터 연결':'공개 프로필 연결',()=>act('enable'),'pvSave')
+  if(/^https:\/\/tarkov\.dev\/players\/pve\/[1-9]\d{0,11}$/.test(state.url)){
+   const a=node(controls,'a','프로필 열기 ↗');a.href=state.url;a.target='_blank';a.rel='noopener noreferrer'
+  }
+ }else{
+  const current=link&&Date.now()-lastSeen<25000
+  node(card,'b',current?'PC에서 받은 PvE 정보':state.slot?'마지막 PC 기록':'이 기기의 PvE 정보')
+  if(state.checkedAt)node(card,'p','자료 갱신 '+when(state.updatedAt)+' · PC 조회 '+when(state.checkedAt))
+  node(card,'p',state.slot?'직접 수정한 값은 이 휴대폰에서만 우선해요. 자동 복원하면 PC의 값으로 돌아갑니다.':'직접 입력한 값은 이 기기에 저장돼요. 공개 수치 수신에는 Android 앱 1.6.8 이상과 PC 2.1.14 이상의 연결이 필요해요.','pvNote')
+ }
+ for(const [i,b] of [...$('pvTabs').children].entries())b.setAttribute('aria-pressed',i===tab)
+ $('pvSource').textContent=['게임 데이터는 바뀌지 않아요. 각 항목의 수정·입력을 누르면 가져오는 방법을 볼 수 있어요.','공개 스킬 진행량에서 계산한 레벨이에요. 숫자를 직접 수정하거나 자동값으로 복원할 수 있어요.','상인별 우호도예요. 화면에서 확인되지 않는 수치는 직접 입력할 수 있어요.'][tab]
+ const area=$('pvSearchBox');area.replaceChildren()
+ if(tab===1){
+  const q=node(area,'input','');q.id='pvSearch';q.type='search';q.placeholder='스킬 이름 검색 · 한글 / English';q.value=search
+  q.oninput=()=>{search=q.value;editing='';list()}
+ }
+ list()
+}
+for(const [i,t] of ['기본 정보','스킬','상인 우호도'].entries()){
+ button($('pvTabs'),t,()=>{tab=i;editing='';message('');render();$('pvMain').scrollTop=0})
+}
+for(const [k,t] of [['held','보유품 · FIR'],['hideout','은신처'],['quests','퀘스트']]){
+ button($('pvProgress'),t,()=>{
+  const open=pc?window.openProgressEditor:window.RaidLink?.openEditor
+  if(!open){message('진행 편집기를 사용할 수 없어요. 가이드를 업데이트하세요.');return}
+  dlg.close();if(!pc&&$('settings')?.open)$('settings').close();open(k)
+ })
+}
+$('pvClose').onclick=()=>dlg.close()
+function show(){
+ if(!pc)loadPhone()
+ tab=0;search='';editing='';message('');render();dlg.showModal();$('pvMain').scrollTop=0
+ if(pc&&!pending)act('read')
+}
+if(pc){
+ const b=button($('neprTools'),'캐릭터',show)
+ b.id='nepr-pve';b.title='PvE 캐릭터 정보 · 직접 수정';$('neprTools').prepend(b)
+ const get=async()=>{
+  if(pending||editing&&dlg.open)return
+  try{const next=await host({op:'read'});if(!pending&&(!editing||!dlg.open)){state=next;if(dlg.open)render()}}catch{}
+ }
+ get();setInterval(get,60*60*1000)
+ window.pveScan=async(at,values)=>{
+  if(!Number.isSafeInteger(at)||at<=lastScan||!state.slot||!values||pending||Date.now()-at>30000||!Object.keys(values).length)return
+  lastScan=at
+  try{const next=await host({op:'scan',at,slot:state.slot,values});if(!pending){state=next;if(dlg.open&&!editing)render()}}catch{}
+ }
+}else $('pveMobile').onclick=show
+})()
+

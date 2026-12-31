@@ -1,0 +1,47 @@
+#map .segments{gap:clamp(6px,2.4vw,15px);justify-content:space-between}
+#map .segments button{white-space:nowrap;min-width:0;min-height:41px}
+#map .segments [data-raid-open]{color:#92ecce;font-weight:700}
+#map .segments #lensZoom{margin-left:0}
+#mapQuick [data-raid-open]{color:var(--a)}
+#raidInfo,#raidAwakeNote{font-size:13px;color:#a7bcc1;padding:8px 0;margin:0}
+#raidSync{color:var(--a);font-size:12px;line-height:1.55}
+#raidSync.stale{color:#f0c785}
+@media(max-width:540px){
+ #mapQuick{gap:4px;right:6px;bottom:10px}
+ #mapQuick button i{display:none}
+ #mapQuick button{font-size:13px;min-width:0;padding-inline:clamp(5px,2.2vw,11px)}
+ #map.expandedMap .actionpair{left:6px}
+ #map.expandedMap .actionpair button{font-size:13px;padding-inline:7px}
+ #map.expandedMap .actionpair button i{display:none}
+}
+@media(max-width:358px),(orientation:landscape) and (max-width:780px){
+ #map .segments{gap:5px}
+ #map .segments button{font-size:12px}
+ #mapQuick button{padding-inline:5px;font-size:12px}
+}
+@media(orientation:landscape){#map .segments{gap:5px}#map .segments button{font-size:12px}}
+#map.expandedMap #viewport #rwChip{bottom:62px}
+#mobProgressEdit[open]{display:flex;flex-direction:column;gap:11px;padding:17px;background:#101c21;width:min(94vw,520px);height:min(84dvh,730px);border-radius:18px;color:#ecf6f5}
+#mobProgressEdit .mpePair{display:flex;align-items:center;gap:7px}
+#mobProgressEdit .mpePair>*{flex:1;min-width:0}
+#mobProgressEdit strong{font-size:19px}
+#mobProgressEdit button{padding:9px 10px;margin:0;font-size:14px}
+#mobProgressEdit .mpeLink,#mobProgressEdit #mpeOwn{flex:none;color:var(--a)}
+#mobProgressEdit .mpeLink{background:transparent;padding:3px 4px}
+#mobProgressEdit :is(button[aria-pressed=true],.mpeSave){color:#062b25;background:var(--a);font-weight:750}
+#mobProgressEdit :is(label,small,p){display:block;color:#a3bbc2;font-size:13px;line-height:1.55}
+#mobProgressEdit h3{font-size:20px;margin:0 0 6px}
+#mobProgressEdit input,#mobProgressEdit select{margin-top:3px;color:#f4fffe}
+#mpeBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 2px 20px}
+#mpeBody .mpeCard{border:1px solid #2d4047;border-radius:12px;background:#16262c;padding:12px;margin:12px 0}
+#mpeBody .mpeCard.user{border-color:#1b6357;color:var(--a)}
+#mpeBody .mpeCard b{display:block;margin-top:4px;font-size:16px}
+#mpeBody p{margin:1px 0 12px}
+#mpeBody .mpePair+p{margin-top:16px}
+#mpeBody #mpeFeedback{color:#f2ca91;font-size:13px;margin:10px 0}
+#mobProgressEdit button.mpeRow{width:100%;background:#17282e;display:grid;grid-template-columns:1fr auto;gap:3px 6px;text-align:left;justify-items:start;margin-bottom:6px;padding:12px}
+#mpeBody .mpeRow span{color:var(--a);max-width:42vw;text-align:right;font-variant-numeric:tabular-nums}
+#mpeBody .mpeRow small{grid-column:1/-1;font-weight:400}
+@media(max-height:490px){#mobProgressEdit[open]{height:93dvh;padding:8px 12px;gap:4px}#mobProgressEdit button{min-height:36px;padding-block:6px}}
+#map.expandedMap #viewport:has(#rwChip:not([hidden])) .rn-target{bottom:120px}
+#map:not(.expandedMap) #viewport:has(#rwChip:not([hidden])) .rn-target{bottom:64px}
