@@ -1,0 +1,726 @@
+//NEPR_NOTICE_V1 {"progressBasis":"last","order":"counts,progress,schedule","track":"본편","day":"Day","title":"타르코프 드롭스","arenaTitle":"드롭스","arenaLabel":"진행률","preparing":"휴대폰 시청 준비 중","received":"Twitch 수령","unknown":"Twitch 수령 내역 미확인","remaining":"개 남음","firstLabel":"첫 보상(1시간)","lastLabel":"마지막 보상(10시간)","genericLabel":"시청 진행","noProgress":"진행률 미확인","done":"수령 완료","offline":"인터넷 끊김","retry":"다시 연결 중","verifying":"수령 확인 중","scanning":"보관함 확인 중","watching":"시청 중","standby":"방송 대기","checking":"재생 확인 중","reset":"한국 0시 이후 다시 확인 가능","onReturn":"연결되면 자동 재시도","retrying":"Twitch 연결 재시도 중","search":"방송 재검색","next":"다음 확인","nextUnknown":"다음 확인 준비 중","hold":"수령 결과 확인 대기","auto":"자동 수령 켬","manual":"직접 수령","schedule":"드롭스 일정 확인","until":"오늘 23:59까지 (한국)","afterAll":"모두 수령하면 시청 종료","reopen":"한국 0시 이후 앱을 열면 다시 확인합니다.","started":"시청 시작","recovered":"재연결 · 시청 재개","verified":"Twitch 방송 재생을 확인했습니다.","receipt":"이번 확인에서 새로 받은 보상입니다.","completed":"오늘 수령 완료","history":"Twitch 받음 내역을 확인했습니다.","ended":"시청 종료","interrupted":"드롭스 시청 중단","restore":"재생 화면을 다시 열어 주세요.","connectionLost":"타르코프 드롭스 · 인터넷 연결 끊김","reconnect":"연결이 돌아오면 시청을 다시 시도합니다.","closed":"Twitch 화면이 닫혔습니다 · 다시 시작하세요.","attention":"드롭스 확인 필요","attentionHint":"NeprTarkov을 열고 시청 화면의 안내를 확인하세요.","screen":"화면을 켜 주세요","needsForeground":"이 기기에서 백그라운드 재생을 준비하지 못했어요."}
+//NEPR_SEASON_V1 1798383600000,1799161200000,1799161200000,1799679600000
+// Injected into the top-level Twitch inventory. Only plain status data crosses into Android.
+(() => {
+  'use strict';
+  const ORIGINS = new Set(['https://www.twitch.tv','https://m.twitch.tv']);
+  const CATEGORIES = new Set(['/directory/category/escape-from-tarkov','/directory/game/escape%20from%20tarkov']);
+  const GAME_LINK = 'a[href*="/directory/category/" i],a[href*="/directory/game/" i]';
+  const CARD = 'article,.inventory-campaign-info,[data-test-selector="inventory-campaign"]';
+  const HEAD = 'h1,h2,h3,h4,h5,h6,[role=heading]';
+  const LABEL = HEAD + ',p,span,div,strong,b,small,li,time';
+  const LOGIN = '[data-a-target=login-button],[data-test-selector=login-button],[data-a-target=signup-button]';
+  const SIGNED_IN = '[data-a-target=user-menu-toggle],[data-test-selector=user-menu-toggle],[data-a-target=whispers-button],[data-a-target=notifications-button],[data-test-selector=onsite-notifications-button]';
+  const EXCLUDE = SIGNED_IN+',nav,aside,[role=navigation],[role=complementary],[role=dialog],[role=alert],#eft-drops-helper';
+  const BLOCKED = /구독|후원|선물|유료|결제|구매|응원|아레나|비트\s*(?:사용|기부)|[$€₩£]\s*\d|\d\s*원(?![가-힣])|\b(?:arena|subs?|subscrib\w*|subscriptions?|paid|payment|purchas\w*|gift\w*|bits?|cheer\w*|buy|premium|checkout)\b/i;
+  let arena=false;
+  const arenaAt=t=>t>=Date.UTC(2027,0,5,15)&&t<Date.UTC(2027,0,11,15);
+  const PAID={test:s=>BLOCKED.test(arena?String(s).replace(/\barena\b|아레나/ig,' '):s)};
+  const TAKE = /^(?:claim(?: now| drop| reward)?|받기|지금 받기|지금 획득|수령|드롭 받기|지금 보상 받기|지금 수령|지금 수령하기|수령하기|보상 받기|획득하기)$/i;
+  const LINK = /^(?:(?:지금\s*|계정\s*)?연결(?:하기)?|인증(?:하기)?|(?:connect|link)(?: your)?(?: account| now)?|verify(?: account)?)$/i;
+  const RECEIVED = /^(?:받음|받은 드롭(?:스)?|받은 보상|claimed(?: drops| rewards)?|drops claimed)(?:\s*\(\d+\))?$/i;
+  const WINTER = /\bWinter\s*Drops\s*26\s*\/\s*27[\s·:|–-]*day\s*0?([1-9])\b/ig;
+  const WATCH = /(?:\bwatch(?:\s+for)?\s*\d+\s*(?:hours?|minutes?|hrs?|mins?|h|m)\b|\d+\s*(?:시간|분)\s*(?:동안\s*)?시청|\d+\s*%\s*(?:of|\/)\s*\d+\s*(?:minutes?|hours?|시간|분))/i;
+  const EMPTY = /^(?:(?:현재 )?진행 중인 드롭(?:스)?(?:가|이)? 없(?:습니다|어요)|(?:you (?:do not have any|don't have any|have no)|no) drops in progress)[.!]?$/i;
+  const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  // Day 1 had one winter campaign. From day 2 a second, restricted
+  // channel campaign awards five more items in an independent order.
+  const OPEN = Date.UTC(2026, 11, 27, 15);
+  const SEQUENCE = ['common','rare','common','rare','legendary','common','rare','common','rare','legendary'];
+  const EXTENDED = SEQUENCE.concat(['common','rare','common','rare','common']);
+  const QUEST = 'quest drops';
+  const clean = s => String(s || '').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\s+/g,' ').trim();
+  const text = e => clean(e.innerText);
+  const title = e => clean(e.getAttribute('aria-label') || e.title);
+  const all = (e,s) => Array.from(e.querySelectorAll(s));
+  const after = (e,ref) => !!(ref.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const game = a => {
+    const path=a.pathname.replace(/\/$/,'').toLowerCase();
+    return ORIGINS.has(a.origin) && (arena ? path==='/directory/category/escape-from-tarkov-arena' : CATEGORIES.has(path));
+  };
+  const reply = (state,message) => ({state,message});
+  const stop = message => reply('action',message);
+  const authentication = (message,state='action') => ({...reply(state,message),authRequired:true});
+  const wait = () => reply('loading','Twitch 보관함을 읽는 중입니다.');
+  const changed = () => stop('보상이 변경되었습니다. 보관함을 다시 확인하세요.');
+  const submitted = Symbol.for('pocket.inventory.submitted');
+
+  // Local comparison only. Never return captions, URLs, page text or user identifiers.
+  function tag(value) {
+    let a = 2166136261, b = 5381;
+    for (let i=0; i<value.length; i++) {
+      a = Math.imul(a ^ value.charCodeAt(i), 16777619);
+      b = Math.imul(b, 33) ^ value.charCodeAt(i);
+    }
+    return (a>>>0).toString(36) + '-' + (b>>>0).toString(36);
+  }
+  function shown(el) {
+    if (!el.isConnected || el.closest('[hidden],[inert],[aria-hidden=true]') ||
+        !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') return false;
+    if (el.checkVisibility) return el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+    for (let e=el; e; e=e.parentElement) if (getComputedStyle(e).opacity === '0') return false;
+    return true;
+  }
+  const visible = (e,s) => all(e,s).filter(n => !n.closest(EXCLUDE) && shown(n));
+  const leaves = (root,pattern) => visible(root,LABEL).filter(n =>
+    !n.closest('button,a,form') && n.childElementCount < 3 && pattern.test(text(n)));
+  const caption = s => clean(clean(s).toLowerCase()
+      .replace(/^drop image (?:for|of)\s+/,'').replace(/(?:의\s*드롭(?:스)?\s*이미지|\s+drop image)$/,'')
+      .replace(/^(?:[×x]\s*)?1\s*(?:[x×]\s*|\s+)/,''));
+  function photo(img) {
+    if (!img?.src) return '';
+    try {
+      const u = new URL(img.src);
+      if (u.protocol === 'https:' && /(^|\.)jtvnw\.net$/.test(u.hostname)) return u.origin + u.pathname;
+    } catch {}
+    return '';
+  }
+  // Look for a single reward tile containing the button or receipt time. A sibling
+  // with another label, button, game, or image must not identify the selected tile.
+  function item(anchor,limit,kind) {
+    for (let tile=anchor.parentElement; tile && tile!==limit.parentElement; tile=tile.parentElement) {
+      const buttons = visible(tile,'button,[role=button]');
+      const images = visible(tile,'img');
+      if (buttons.length !== (kind ? 1 : 0) || images.length>1 || PAID.test(text(tile)) ||
+          visible(tile,GAME_LINK).some(a=>!game(a))) return null;
+      const img = images[0], image = photo(img);
+      const alt = caption(img?.alt || img?.title);
+      if (img && !image || PAID.test(alt)) return null;
+      const found = visible(tile,LABEL).filter(e => !e.closest('button,a') && e.childElementCount<3 &&
+        /^(?:common|rare|legendary|quest drops)$/.test(caption(text(e))));
+      const labels = found.filter(n=>!found.some(child=>child!==n && n.contains(child)));
+      if (labels.length>1) return null;
+      // Twitch puts the button over an image and the actual grade below it.
+      // Only a known placeholder may be ignored. Stay inside one reward tile
+      // and recheck its image, controls, labels and eligibility at every level.
+      const placeholder = /^(?:(?:보상|드롭스?)\s*이미지(?:\s*아이콘)?|(?:reward|drop) image(?: icon)?)$/i.test(alt);
+      if (placeholder) {
+        if (kind && (tile===limit || visible(tile,GAME_LINK).length)) return null;
+        if (!labels.length) {
+          if (kind && text(tile)!==text(anchor)) return null;
+          continue;
+        }
+      }
+      const name = labels.length ? caption(text(labels[0])) : alt;
+      if (!name) continue;
+      // A receipt footer can contain time, quantity and grade, with its image
+      // in the sibling above. Resolve the whole single-time tile before using
+      // a text-only identity. Never search beyond its receipt boundary.
+      if (!kind && !img && tile!==limit && limit.querySelector('img')) continue;
+      const known = SEQUENCE.includes(name) || name===QUEST;
+      if (alt && alt!==name && (SEQUENCE.includes(alt) || alt===QUEST)) return null;
+      if (kind==='quest' && name!==QUEST || kind==='winter' && !known) return null;
+      if (!known || kind==='generic') {
+        if (!image || alt!==name || name.length<2 || name.length>96) continue;
+        if (kind && !visible(tile,LABEL).some(e => caption(text(e))===name)) continue;
+      }
+      if (kind && tile===limit && !labels.length) return null;
+      const branch = [...tile.children].find(c=>c.contains(anchor));
+      if (kind && branch && branch!==anchor && !branch.contains(img || null) &&
+          !labels.some(n=>branch.contains(n)) && text(branch).replace(text(anchor),'').trim()) return null;
+      return {name,image,id:tag(JSON.stringify([name,image])),tile};
+    }
+    return null;
+  }
+
+  // Use the entire uncertainty interval for rounded relative timestamps.
+  function interval(el,now) {
+    if (el.matches('time[datetime]')) {
+      const t = Date.parse(el.dateTime);
+      if (Number.isFinite(t) && t>0 && t<=now+MIN) return [t,t];
+      return null;
+    }
+    const s = text(el).toLowerCase().replace(/^(?:an?|one) /,'1 ').replace(/^한\s*/,'1');
+    if (/^(?:방금(?: 전)?|지금|몇 초 전|수 초 전|곧바로|just now|now|a few seconds ago|less than a minute ago)$/.test(s))
+      return [now-MIN,now];
+    const m = s.match(/^(\d{1,3})\s*(초|분|시간|일|주|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|s|m|h|d|w)\s*(?:전|ago)$/);
+    if (!m) return null;
+    const u = ({'초':1000,'분':MIN,'시':HOUR,'일':DAY,'주':7*DAY,s:1000,m:MIN,h:HOUR,d:DAY,w:7*DAY})[m[2][0]];
+    return [now-(+m[1]+1)*u, now-Math.max(0,+m[1]-0.5)*u];
+  }
+  function receipts(main,marker,now) {
+    const end = visible(main,HEAD).find(e=>after(e,marker) && /^(?:보상|rewards|진행 중|in progress)$/i.test(text(e)));
+    const times = visible(main,LABEL).filter(e=>after(e,marker) && (!end || after(end,e)) &&
+      (e.matches('time[datetime]') || !e.childElementCount && !e.closest('time[datetime]')) && interval(e,now));
+    const rows = [], counts = new WeakMap();
+    // A large historic inventory can have hundreds of dates. Index each ancestor
+    // once per date rather than comparing every timestamp against every other one.
+    for (const t of times) {
+      for (let p=t.parentElement; p!==main && !p.contains(marker); p=p.parentElement)
+        counts.set(p,(counts.get(p) || 0)+1);
+    }
+    for (const t of times) {
+      let limit=t;
+      while (counts.get(limit.parentElement)===1) limit=limit.parentElement;
+      if (limit===t || PAID.test(text(limit)) || visible(limit,GAME_LINK).some(a=>!game(a))) continue;
+      const result=item(t,limit,null);
+      if (result) rows.push({...result,span:interval(t,now)});
+    }
+    return rows;
+  }
+  function progress(card,kind) {
+    const allowed = s => kind==='quest' ? /\b15\s*(?:분|minutes?\b|mins?\b|m\b)/i.test(s)
+      : kind==='winter' ? /\b10\s*(?:시간|hours?\b|hrs?\b|h\b)/i.test(s) : true;
+    const values = [...text(card).matchAll(/(?:^|\D)(100|\d{1,2})(?:[.,]\d+)?\s*%\s*(?:\/|of)\s*(\d+\s*(?:시간|분|minutes?|hours?|mins?|hrs?|m|h))/ig)]
+      .filter(m=>allowed(m[2])).map(m=>Number(m[1]));
+    if (!values.length) for (const e of visible(card,'progress[value],[role=progressbar][aria-valuenow]')) {
+      if (!allowed(title(e))) continue;
+      const max = Number(e.getAttribute('aria-valuemax') ?? e.max ?? 100);
+      const val = Number(e.getAttribute('aria-valuenow') ?? e.value);
+      if (max>0 && val>=0 && val<=max) values.push(Math.floor(100*val/max));
+    }
+    return values.length===1 ? values[0] : undefined;
+  }
+  // A Twitch tile can be a stack of siblings (grade, badge, percentage, duration).
+  // Read the explicit time only, never the order of tiles or a computed ratio.
+  function milestones(value) {
+    const steps=new Map(), graded=new Set();
+    const grades={common:'common',rare:'rare',legendary:'legendary',일반:'common',희귀:'rare',전설:'legendary'};
+    const label=/\b(?:common|uncommon|rare|legendary|epic|unique|mythic)\b|(?:일반|희귀|전설|영웅|고급)(?=급|\s|$)/ig;
+    const hourly=/(\d+(?:[.,]\d+)?)\s*%\s*(?:\/|of)\s*(\d+)\s*(?:시간|hours?\b|hrs?\b|h\b)/ig;
+    let previous=0;
+    for (const m of value.matchAll(hourly)) {
+      const hour=Number(m[2]), percent=Number(m[1].replace(',','.'));
+      if (steps.has(hour) || !SEQUENCE[hour-1] || !Number.isFinite(percent) || percent>100) return null;
+      const before=value.slice(previous,m.index);
+      previous=m.index+m[0].length;
+      // A wrong grade or multiple conflicting labels cannot be repaired by a time match.
+      const names=before.match(label)||[];
+      if (names.some(n=>grades[n.toLowerCase()]!==SEQUENCE[hour-1])) return null;
+      if (names.length) graded.add(hour);
+      steps.set(hour,Math.floor(percent));
+    }
+    return {steps,graded};
+  }
+  // Display-only. The official inventory may mount just the first few milestones.
+  // A 10-hour Legendary distinguishes the main track from the extra five rewards.
+  // Never infer eligibility or completion from percentages or a partial set of cards.
+  // Read-only estimate. Never treat a percentage as permission to claim a drop.
+  // The restricted companion campaign can have the same daily title and its own clock.
+  function estimate(result,active,day) {
+    if (!day || !result.active || result.state!=='none' || result.available!==0) return result;
+    let rows=[];
+    if (arena) {
+      if (active.length!==1 || !active[0].dayKnown || active[0].pending) return result;
+      rows=active;
+    } else {
+      // Only an unambiguous main campaign with its explicit final goal.
+      rows=active.filter(c=>c.kind==='winter' && Number.isInteger(c.pct));
+      if (rows.length!==1 || rows[0].pending || active.some(c=>c.kind==='generic') ||
+          /\b(?:bonus|additional|extra|exclusive|special|restricted)\b|보너스|(?:추가|전용|특별|한정)\s*(?:보상|드롭)|전용\s*(?:채널|방송)/i.test(rows[0].winterText)) return result;
+    }
+    const value=rows[0].winterText;
+    const steps=new Map();
+    for(const m of value.matchAll(/(?:^|[^\d.,])(\d+(?:[.,]\d+)?)\s*%\s*(?:\/|of)\s*(\d+)\s*(시간|분|hours?\b|minutes?\b|mins?\b|hrs?\b|h\b|m\b)/ig)){
+      const minutes=+m[2]*(/^(?:시간|h)/i.test(m[3])?60:1);
+      const pct=Number(m[1].replace(',','.'));
+      if(!Number.isFinite(pct)||pct>100||minutes<1||minutes>1440||steps.has(minutes))return result;
+      steps.set(minutes,Math.floor(pct*100+1e-6));
+    }
+    if(!arena && (!steps.has(600)||Math.floor(steps.get(600)/100)!==rows[0].pct))return result;
+    const ordered=Array.from(steps).sort((a,b)=>a[0]-b[0]);
+    let next=null,prev=10000;
+    for(const [min,bp] of ordered){
+      if(bp>prev || !arena && (min>600||min%60))return result;
+      prev=bp;
+      if(!next&&bp<10000)next=[min,bp];
+    }
+    if(!next)return result;
+    const [min,bp]=next;
+    // If earlier tiles disappeared, make sure the next hourly threshold hasn't
+    // been skipped. A solitary 10-hour bar early in the day is insufficient.
+    if(!arena && min*(bp+100)<(min-60)*10000)return result;
+    if(!arena && Math.abs(min*bp-600*steps.get(600))>600*110)return result;
+    result.nextGoalMin=min;
+    result.nextBasis=bp;
+    const left=Math.ceil(min*(10000-bp)/10000);
+    result.message='진행 중 · 다음 보상 약 '+left+'분 남음 (확인 당시)';
+    return result;
+  }
+  function dailyView(result,active,rows,current,day,start) {
+    if (!day) return result;
+    const winter=active.filter(c=>c.kind==='winter');
+    if (!winter.length) {
+      // A historic Quest receipt is not evidence for a zero count on a new day.
+      if (!current.length && !result.received) delete result.received;
+      return result;
+    }
+    result.winterDay=day;
+    // The pre-existing generic fallback can otherwise return a Quest or another
+    // event's percentage when the 10-hour milestone is not mounted.
+    const ten=winter.filter(c=>Number.isInteger(c.pct));
+    if (ten.length===1) result.progress=ten[0].pct;
+    else delete result.progress;
+    const ambiguous=rows.some(r=>SEQUENCE.includes(r.name) && r.span[0]<start && r.span[1]>=start+50*MIN);
+    if (ambiguous && !current.length && !result.received) delete result.received;
+    if (winter.length!==1 || active.some(c=>c.kind==='generic')) return result;
+    const card=winter[0], value=card.winterText;
+    if (/\b(?:bonus|additional|extra|exclusive|special|restricted)\b|보너스|(?:추가|전용|특별|한정)\s*(?:보상|드롭)|전용\s*(?:채널|방송)/i.test(value)) return result;
+    const parsed=milestones(value);
+    if (!parsed) return result;
+    const {steps,graded}=parsed;
+    const tenConfirmed=steps.has(10) && steps.get(10)===card.pct;
+    if (steps.has(10) && !tenConfirmed) return result;
+    // Unlabelled tiles are supported only within a single verified daily card
+    // containing both explicit 1 h and 10 h milestones. A lone 1 h could be a bonus.
+    if (steps.has(1) && (graded.has(1) || tenConfirmed)) result.firstProgress=steps.get(1);
+    // Day 1 also issued a separate Quest drop. Keep its established count separate.
+    if (day===1 || ambiguous || !tenConfirmed || !(graded.has(10)||steps.has(1)) || !Number.isInteger(result.received)) return result;
+    // A count including another track must never appear as a fraction of the main track.
+    const ceiling=Math.min(SEQUENCE.length,...Array.from(steps,([h,p])=>p<100?h-1:SEQUENCE.length));
+    if (current.length>ceiling || current.length!==result.received) return result;
+    for (const name of new Set(SEQUENCE)) {
+      if (current.filter(r=>r.name===name).length>SEQUENCE.slice(0,ceiling).filter(n=>n===name).length) return result;
+    }
+    result.rewardGoal=SEQUENCE.length;
+    return result;
+  }
+  function enabled(b) {
+    return b.tagName==='BUTTON' && TAKE.test(text(b) || title(b)) && !PAID.test(title(b)) &&
+      !b.matches(':disabled') && !b.closest('a,form,[aria-disabled=true],[inert]') &&
+      !b.form && shown(b) && b.offsetHeight>0 && b.offsetWidth>0 && getComputedStyle(b).pointerEvents!=='none';
+  }
+  // Arena's rewards and schedule are independent of the main game's milestones.
+  // Resolve only an active, isolated Arena card, not a game link in a receipt or sidebar.
+  function arenaCampaigns(main,marker,day) {
+    const active=[],claims=[],seen=new Set();
+    let claimBlocked=false;
+    for (const link of visible(main,GAME_LINK)) {
+      if (!game(link) || after(link,marker)) continue;
+      const card=link.closest(CARD);
+      if (!card || card===main || !main.contains(card) || card.contains(marker) || seen.has(card) ||
+          card.querySelector('nav,aside,[role=navigation]') || visible(card,GAME_LINK).some(a=>!game(a)) ||
+          visible(card,CARD).some(e=>e.querySelector(GAME_LINK)) ||
+          visible(card,'a[href*="/drops/campaigns?dropID=" i]').length>1) continue;
+      seen.add(card);
+      const value=text(card),controls=visible(card,'button,[role=button]');
+      if (PAID.test(value) || controls.some(b=>PAID.test(title(b))) ||
+          /\b(?:ended|expired|upcoming|bonus|exclusive|additional)\b|종료된|종료됨|종료되었|만료된|시작 예정|보너스|본편/i.test(value)) continue;
+      if (!WATCH.test(value) && !/\d+\s*(?:시간|분)\s*(?:동안\s*)?(?:추가로\s*)?시청|\d+\s*%\s*(?:of|\/)\s*\d+\s*(?:min|hr|h|m)s?\b/i.test(value)) continue;
+      if (controls.some(b=>LINK.test(text(b)||title(b)))) return authentication('Twitch에서 계정 연결 또는 인증을 확인하세요.');
+      const dates=[...value.matchAll(/\bday\s*(\d{1,3})\b|(\d{1,3})\s*일\s*차/ig)];
+      if (dates.some(m=>Number(m[1]||m[2])!==day)) continue;
+      const heading=visible(card,HEAD).find(h=>!h.closest('a,button'));
+      const campaign=card.querySelector('a[href*="/drops/campaigns?dropID=" i]')?.href||'';
+      const dayKnown=dates.length===1;
+      const buttons=controls.filter(b=>TAKE.test(text(b)||title(b)));
+      active.push({kind:'arena',dayKnown,pending:!!buttons.length,winterText:value});
+      for (const button of buttons) {
+        if (!enabled(button)) continue;
+        const reward=item(button,card,'generic');
+        // No fixed Arena reward-name list has been published. Accept only a
+        // descriptive Arena-specific label also attested by the same tile's CDN image.
+        if (!dayKnown || !reward || !arenaName(reward.name) || button.closest(EXCLUDE) ||
+            !heading || !/\barena\b|아레나|\bdrops?\b|드롭/i.test(text(heading))) {
+          claimBlocked=true;continue;
+        }
+        claims.push({key:tag(JSON.stringify(['arena',day,campaign,text(heading),reward.id])),id:reward.id,button,winter:true});
+      }
+    }
+    if (active.length>1 && claims.length) claimBlocked=true;
+    return {active,claims,claimBlocked};
+  }
+  function arenaName(name) {
+    return /(?:\barena\b|아레나)/i.test(name) && !/^(?:escape from tarkov\s*[:\-]?\s*)?(?:arena|아레나)(?: drops?)?$/i.test(name);
+  }
+  function campaigns(main,marker,day) {
+    const cards=new Set(), claims=[], active=[];
+    let claimBlocked=false;
+    for (const link of visible(main,GAME_LINK)) {
+      if (!game(link) || after(link,marker)) continue;
+      for (let card=link.closest(CARD) || link.parentElement; card && card!==main && main.contains(card); card=card.parentElement) {
+        if (cards.has(card) || card.contains(marker) || card.querySelector('nav,aside,[role=navigation]') ||
+            visible(card,GAME_LINK).some(a=>!game(a)) ||
+            visible(card,'a[href*="/drops/campaigns?dropID=" i]').length>1 ||
+            visible(card,CARD).some(el=>!el.contains(link) && el.querySelector(GAME_LINK))) break;
+        const value=text(card);
+        const controls=visible(card,'button,[role=button]');
+        if (PAID.test(value) || controls.some(b=>PAID.test(title(b)))) break;
+        const titles=[...value.matchAll(WINTER)];
+        const kind=titles.length ? 'winter' : /\bQuest Drops\b/i.test(value) ? 'quest' :
+          (card.matches(CARD) && WATCH.test(value) && !/Winter\s*Drops\s*26\s*\/\s*27/i.test(value)) ? 'generic' : null;
+        if (!kind) {
+          if (card.matches(CARD) && controls.some(enabled))
+            return stop('무료 시청 보상인지 확인할 수 없습니다. 보관함에서 직접 확인하세요.');
+          continue;
+        }
+        if (controls.some(b=>LINK.test(text(b) || title(b)))) return authentication('Twitch에서 계정 연결 또는 인증을 확인하세요.');
+        if (titles.length>1 || titles.length && +titles[0][1]!==day)
+          return stop('행사 날짜를 확인할 수 없습니다. 보관함을 확인하세요.');
+        const buttons=controls.filter(b=>TAKE.test(text(b) || title(b)));
+        const pct=progress(card,kind);
+        if (!buttons.length && pct==null && !WATCH.test(value) && kind!=='quest') continue;
+        cards.add(card);
+        active.push({kind,pct,pending:buttons.length>0,winterText:kind==='winter'?value:''});
+        const campaign=card.querySelector('a[href*="/drops/campaigns?dropID=" i]')?.href || '';
+        const heading=visible(card,HEAD).find(h=>!h.closest('a,button'));
+        for (const button of buttons) {
+          if (!enabled(button)) continue;
+          const reward=item(button,card,kind);
+          // Keep scanning for watch progress and explicit login/link prompts.
+          // An ambiguous button never authorizes this or another claim.
+          if (!reward || button.closest(EXCLUDE)) { claimBlocked=true; continue; }
+          const key=tag(JSON.stringify([kind,kind==='winter' ? day : 0,campaign,heading && text(heading),reward.id]));
+          claims.push({key,id:reward.id,button,winter:kind==='winter'});
+        }
+        break;
+      }
+    }
+    return {claims,active,claimBlocked};
+  }
+
+  // Twitch may date a claim by when the reward was earned. The displayed
+  // time alone cannot prove a new receipt. Preserve the old matching rows
+  // in order, allowing only their rounded time ranges to drift at reload.
+  function oneAdded(before,after,earliest,cutoff,now) {
+    if (after.length!==before.length+1) return false;
+    const matches=(a,b)=>a[0]<=b[1]+2000 && b[0]<=a[1]+2000;
+    return after.some(([lo,hi],i)=>lo>=earliest && lo<=now+2000 && hi>=cutoff &&
+      before.every((span,j)=>matches(span,after[j<i ? j : j+1])));
+  }
+
+  function inspect(action,target) {
+    const now=Date.now();
+    arena=arenaAt(now);
+    if (window!==top || !ORIGINS.has(location.origin) || location.pathname.replace(/\/$/,'')!=='/drops/inventory')
+      return stop('공식 Twitch 드롭스 보관함을 열어 주세요.');
+    if (!document.body) return wait();
+    if (all(document,'[role=dialog][aria-modal=true],[data-a-target=consent-banner],iframe[src*="captcha" i],input[type=password],input[autocomplete=one-time-code]').some(shown))
+      return authentication('Twitch 화면에서 로그인 또는 인증을 직접 완료하세요.');
+    if (all(document,LOGIN).some(shown) || all(document,'button,[role=button],a[href*="/login"]').some(b=>
+      !b.matches(SIGNED_IN) && shown(b) && /^(?:로그인|log in|sign in)$/i.test(text(b) || title(b))))
+      return authentication('Twitch에서 직접 로그인하세요.','login');
+    // The absence of a login button is not enough. Test only whether an
+    // account-only control is visible, without opening it or reading its label.
+    if (!all(document,SIGNED_IN).some(shown))
+      return reply('loading','Twitch 로그인 표시를 확인하고 있습니다.');
+    if (document.getElementById('eft-drops-helper')) return stop('다른 자동 수령 도구를 먼저 꺼 주세요.');
+    const main=document.querySelector('main,[role=main]') || document.body;
+    if (visible(main,'[aria-busy=true],[role=progressbar]:not([aria-valuenow]):not([value])').length) return wait();
+    const marker=visible(main,HEAD).find(n=>!n.closest(CARD) && RECEIVED.test(text(n))) ||
+      leaves(main,RECEIVED).find(n=>!n.closest(CARD));
+    if (!marker && action==='scan' && leaves(main,EMPTY).length && !visible(main,GAME_LINK).some(game))
+      return {...reply('none','보관함에 진행 내역이 없어 무료 캠페인을 확인합니다.'),active:false,available:0};
+    if (!marker) return wait();
+    const view=Math.floor(performance.timeOrigin),origin=arena?Date.UTC(2027,0,5,15):OPEN;
+    const index=Math.floor((now-origin)/DAY), start=origin+index*DAY;
+    const day=index>=0 && index<(arena?6:9) ? index+1 : 0;
+    const data=arena?arenaCampaigns(main,marker,day):campaigns(main,marker,day);
+    if (data.state) return data;
+    const {claims,active}=data;
+    const rows=receipts(main,marker,now);
+    const current=rows.filter(r=>SEQUENCE.includes(r.name) && r.span[0]>=start && r.span[1]>=start+50*MIN);
+    const quest=rows.some(r=>r.name===QUEST && r.span[0]>=OPEN && r.span[1]>=OPEN+14*MIN);
+    const generic=active.some(c=>c.kind==='generic');
+    const pct=(active.find(c=>c.kind==='winter' && c.pct!=null) || active[0])?.pct;
+    const expected=day===1 ? SEQUENCE : EXTENDED;
+    const out={available:claims.length,active:active.length>0,needsWatch:active.some(c=>c.pct!==100)};
+    if (pct!=null) out.progress=pct;
+    if (arena && active.length) {
+      out.track='arena';
+      if (active.length===1 && active[0].dayKnown) {
+        out.winterDay=day;
+        const identified=rows.filter(r=>r.image&&arenaName(r.name)&&r.span[0]>=start&&r.span[1]<=now);
+        if (identified.length) out.received=identified.length;
+      }
+    }
+    if (!arena && day && !generic && (active.length || current.length || quest)) {
+      out.received=Number(day===1 && quest);
+      for (const name of new Set(SEQUENCE)) {
+        const max=expected.filter(n=>n===name).length;
+        out.received+=Math.min(max,current.filter(r=>r.name===name).length);
+      }
+    }
+    if (data.claimBlocked)
+      return {...stop('무료 보상의 종류를 구분할 수 없습니다. 보관함을 확인하세요.'),...out,available:0,claimBlocked:true};
+    const spans=id=>rows.filter(r=>r.id===id).map(r=>r.span);
+    const keys=id=>claims.filter(c=>c.id===id).map(c=>c.key);
+    const fingerprint=keys=>tag(JSON.stringify(keys.slice().sort()));
+    const first=claims[0];
+    if (action==='scan') {
+      const display=result=>estimate(arena?result:dailyView(result,active,rows,current,day,start),active,day);
+      if (first) {
+        const {key,id}=first;
+        const buttons=keys(id);
+        const t={key,id,before:spans(id),available:buttons.length,remaining:fingerprint(buttons.slice(1)),
+          winter:first.winter ? day : 0,issued:now,view};
+        return display({...reply('ready','무료 보상 '+claims.length+'개를 받을 수 있습니다.'),...out,target:t});
+      }
+      const done=!arena && day && !generic && now>=start+10*HOUR && current.length===expected.length &&
+        active.every(c=>c.pct===100 && !c.pending && (c.kind!=='quest' || quest)) &&
+        (day===1 ? quest && current.every((r,i)=>r.name===SEQUENCE[SEQUENCE.length-1-i]) :
+          out.received===EXTENDED.length && current.some(r=>r.name==='legendary' && r.span[1]>=start+10*HOUR));
+      if (done) {
+        const msg=day===1 ? '오늘의 겨울 드롭스 10개와 퀘스트 1개를 받음 목록에서 확인했습니다.' :
+          '오늘의 겨울 드롭스 15개 수령 확인 · '+(quest ? '퀘스트 수령 확인' : '이전 퀘스트 수령 여부 미확인');
+        return display({...reply('done',msg),...out});
+      }
+      return display({...reply('none',active.length ? '무료 드롭스 진행 중 · 지금 수령할 보상 0개' : '보관함에 진행 내역이 없어 무료 캠페인을 확인합니다.'),...out});
+    }
+    if (!target || !['key','id','remaining'].every(k=>/^[a-z0-9]{1,7}-[a-z0-9]{1,7}$/.test(target[k])) ||
+        !['available','issued','view','winter'].every(k=>Number.isSafeInteger(target[k]) && target[k]>=0) ||
+        !Array.isArray(target.before) || !target.before.every(s=>Array.isArray(s) && s.length===2 &&
+          s.every(Number.isSafeInteger) && s[0]>0 && s[1]>=s[0]) ||
+        !target.available || !target.view || target.winter && target.winter!==day ||
+        arena!==arenaAt(target.issued) || arena && (target.issued<start || !target.winter) ||
+        now<target.issued || now-target.issued>(action==='verify' ? DAY : 2*MIN)) return changed();
+    const {id,issued}=target;
+    const buttons=keys(id),times=spans(id);
+    if (action==='verify') {
+      // After a missed poll an earned time can be hours before submission.
+      // Only extend the window for the same winter day and exact grade + CDN
+      // image identity. A grade alone retains the original short cutoff.
+      const identified=target.winter && rows.some(r=>r.id===id && r.image && SEQUENCE.includes(r.name));
+      const earliest=identified ? start : target.winter ? Math.max(start,issued-2*HOUR-2*MIN) : issued-2*MIN;
+      const cutoff=identified ? start+50*MIN : issued-(target.winter ? 2*HOUR : 2000);
+      if (view>target.view && buttons.length===target.available-1 && fingerprint(buttons)===target.remaining &&
+          oneAdded(target.before,times,earliest,cutoff,now))
+        return {...reply('verified','새로고침한 Twitch 받음 목록에서 새 보상 1개를 확인했습니다.'),...out};
+      return {...reply('loading','새 받음 내역을 확인 중입니다.'),...out};
+    }
+    if (action!=='claim' || view!==target.view || !first || target.key!==first.key || id!==first.id ||
+        target.winter!==(first.winter ? day : 0) || buttons.length!==target.available ||
+        fingerprint(buttons.slice(1))!==target.remaining || times.length!==target.before.length ||
+        times.some((s,i)=>s[0]>target.before[i][1]+2000 || s[1]<target.before[i][0]-2000) ||
+        !enabled(first.button) || document[submitted]) return changed();
+    // Remain fail-closed even if Android reinjects this script after a lost callback.
+    document[submitted]=true;
+    first.button.click();
+    return reply('sent','수령을 요청했습니다. 새 받음 내역을 확인합니다.');
+  }
+  window.pocketInventory = (action,target) => {
+    try {
+      const result=inspect(action,target);
+      if (action!=='scan' && result.state==='login') return authentication(result.message);
+      if (action==='claim' && result.state==='loading') return changed();
+      return result;
+    } catch {
+      return reply(action==='verify' ? 'action' : 'error','보관함 상태를 확인하지 못했습니다. Twitch에서 직접 확인하세요.');
+    }
+  };
+})();
+
+;
+// Inspect Twitch's public campaign cards. The only allowed click expands the EFT game header.
+(() => {
+ 'use strict';
+  // KST boundaries, exclusive end. Jan 11 is only a buffer for a still-live
+  // final Arena round. The calendar never proves a free campaign is running.
+  const BASE='/directory/category/escape-from-tarkov';
+  const ARENA=BASE+'-arena';
+  const START=Date.UTC(2026,11,27,15),CUT=Date.UTC(2027,0,5,15),END=Date.UTC(2027,0,11,15);
+  const currentGame=now=>now<START||now>=END?'':now<CUT?BASE:ARENA;
+ window.pocketCampaigns=()=>{
+  const result=state=>state==='active'?{state,track:isArena?'arena':'main'}:{state},wait=()=>result('loading'),deny=()=>result('action');
+  const origins=['https://www.twitch.tv','https://m.twitch.tv'];
+  if(top!==window||!origins.includes(location.origin)||location.pathname.replace(/\/$/,'')!=='/drops/campaigns')return deny();
+  const main=document.querySelector('main,[role=main]')||document.body;
+  if(!main)return wait();
+  const clean=x=>(x||'').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\s+/g,' ').trim();
+  const text=e=>clean(e.innerText);
+  const shown=e=>e&&!e.closest('nav,aside,[hidden],[aria-hidden=true],[inert]')&&e.getClientRects().length&&
+    getComputedStyle(e).visibility==='visible'&&(!e.checkVisibility||e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+  const all=(root,q)=>Array.from(root.querySelectorAll(q)).filter(shown);
+  if(all(document,'[role=dialog],[data-a-target=consent-banner],input[type=password],iframe[src*="captcha" i],[data-a-target=login-button],[data-test-selector=login-button]').length)return deny();
+  if(!document.querySelector('[data-a-target=user-menu-toggle],[data-test-selector=user-menu-toggle],[data-a-target=notifications-button],[data-test-selector=onsite-notifications-button],[data-a-target=whispers-button]'))return wait();
+  const now=Date.now(),category=currentGame(now),isArena=category===ARENA;
+  if(!category)return result('none');
+  const day=1+Math.floor((now-(isArena?CUT:START))/86400000);
+  const head='h1,h2,h3,h4,h5,h6,[role=heading],strong,p,span,div:only-child';
+  const titles=all(main,head).filter(e=>e.childElementCount<6&&e.textContent.length<140);
+  const after=(a,b)=>!!(b.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING);
+  const match=re=>titles.find(e=>re.test(text(e)));
+  const pre=match(/^(?:진행 중인 보상 캠페인|open rewards? campaigns)(?:\s*\(\d+\))?$/i);
+  const open=match(/^(?:(?:open|active) (?:drops? )?campaigns|(?:진행 중인|진행 중|참여 가능한|열려 있는|열린|활성) (?:드롭스? )?캠페인)(?:\s*\(\d+\))?$/i);
+  const end=titles.find(e=>(!open||after(e,open))&&/^(?:(?:closed|ended|upcoming|past) (?:drops? )?campaigns|(?:종료된|종료|마감된|예정된|완료된|종료한) (?:드롭스? )?캠페인)(?:\s*\(\d+\))?$/i.test(text(e)));
+  let scan=window.__neprEftScan;
+  if(!scan||scan.main!==main||scan.day!==day||scan.category!==category)scan=window.__neprEftScan={main,day,category,steps:0};
+  const scrollable=e=>e.clientHeight>60&&e.scrollHeight>e.clientHeight+3&&/auto|scroll/.test(getComputedStyle(e).overflowY);
+  const container=e=>{
+   for(let p=e;p;p=p.parentElement)if(scrollable(p))return p;
+   return all(main,'[data-simplebar-content-wrapper],.simplebar-scroll-content,.scrollable-area__content,[role=list]').find(scrollable)||document.scrollingElement;
+  };
+  // Sections mount and unmount independently. Before the open Drops heading appears
+  // the rewards heading only authorizes scroll, never a positive match or click.
+  if(open||pre||!scan.host?.isConnected||scan.host.scrollHeight<=scan.host.clientHeight+3)scan.host=container(open||pre||main);
+  const host=scan.host;
+  if(open)scan.open=true;
+  if(!host||host.clientHeight<60)return wait();
+  const inside=e=>scan.open&&main.contains(e)&&host.contains(e)&&(!open||!e.contains(open)&&after(e,open))&&(!end||!e.contains(end)&&after(end,e));
+  const game=/^(?:Escape from Tarkov|이스케이프 프롬 타르코프)$/i;
+  const bad=/아레나|구독|후원|결제|구매|유료|선물|비트 기부|[$€₩£]\s*\d|\d\s*원(?![가-힣])|\b(?:arena|sub(?:s|scriptions?)?|subscrib\w*|gift\w*|buy|bits?|cheer\w*|premium|checkout|paid|payment|purchase\w*)\b/i;
+  const watch=/(?:시청하고 받으세요|\d+\s*(?:시간|분)\s*(?:동안\s*)?(?:추가로\s*)?시청|\bwatch (?:and|to) (?:get|earn)|\bwatch(?:\s+for)?\s*\d+\s*(?:hours?|minutes?|hrs?|mins?|h|m)\b)/i;
+  const season=/Winter\s*Drops\s*26\s*\/\s*27/i;
+  const winter=/\bWinter\s*Drops\s*26\s*\/\s*27[\s·:|–-]*day\s*0?(\d+)\b/ig;
+  const title=/^Winter\s*Drops\s*26\s*\/\s*27[\s·:|–-]*day\s*0?(\d+)$/i;
+  const gameLink='a[href*="/directory/category/" i],a[href*="/directory/game/" i]';
+  const eft=a=>origins.includes(a.origin)&&/^\/directory\/(?:category\/escape-from-tarkov|game\/escape%20from%20tarkov)\/?$/i.test(a.pathname);
+  const card='article,section,[data-test-selector*="campaign"],[data-a-target*="campaign"],.campaign-info,.tw-accordion';
+  const controls='button,[role=button]';
+  const hiddenLabel=e=>clean([e.getAttribute('aria-label'),e.title].join(' '));
+  const paid=e=>bad.test(text(e))||all(e,'[aria-label],[title]').some(a=>bad.test(hiddenLabel(a)));
+  // Arena eligibility is proved from a single free offer, never inferred from the day,
+  // a link to the directory, a publisher name, or a paid sibling's text.
+  const arenaGame=/^(?:Escape from Tarkov\s*:?\s+Arena|이스케이프 프롬 타르코프\s*:?\s+아레나)$/i;
+  const arenaHeader=/^(?:Escape from Tarkov\s*:?\s+Arena|이스케이프 프롬 타르코프\s*:?\s+아레나)(?:\s+(?:Escape from Tarkov\s*:?\s+Arena|이스케이프 프롬 타르코프\s*:?\s+아레나))?\s+Battlestate Games(?:\s|$)/i;
+  const arenaLink=a=>origins.includes(a.origin)&&(/^\/directory\/category\/escape-from-tarkov-arena\/?$/i.test(a.pathname)||
+    /^\/directory\/game\/escape%20from%20tarkov(?:%3a|:)%20arena\/?$/i.test(a.pathname));
+  const forbidden=/구독|후원|결제|구매|유료|선물|응원|비트\s*기부|[$€₩£₽]\s*\d|\d\s*원(?![가-힣])|\b(?:subscriptions?|subs?|subscrib\w*|gift\w*|buy|bits?|cheer\w*|premium|checkout|paid|payment|purchas\w*)\b/i;
+  const ended=/종료(?:된|됨|되었습니다|됐습니다)|마감된|예정된|시작 예정|\b(?:closed|ended|expired|upcoming|not started|starts in|past campaign)\b/i;
+  const timedWatch=/(?:[1-9]\d*\s*(?:시간|분)\s*(?:동안\s*)?(?:추가로\s*)?시청|\bwatch(?:\s+for)?\s+(?:(?:an?|another|additional|an additional)\s+)?[1-9]\d*\s*(?:hours?|minutes?|hrs?|mins?|h|m)\b|\bwatch\s+(?:an? |the )?(?:participating |eligible )?(?:live )?(?:streams?|channels?).{0,60}?\bfor [1-9]\d*\s*(?:hours?|minutes?|hrs?|mins?)\b)/i;
+  const banned=e=>forbidden.test(text(e))||forbidden.test(hiddenLabel(e))||
+    all(e,'[aria-label],[title]').some(a=>forbidden.test(hiddenLabel(a)));
+  function dateRange(e){
+   // Explicit machine-readable start/end or the Korean Twitch header with GMT+9.
+   // Return unknown if the wall clock or timezone cannot be interpreted.
+   const times=all(e,'time[datetime]').map(t=>t.dateTime).filter(x=>/(?:Z|[+-]\d\d:\d\d)$/i.test(x)).map(Date.parse);
+   const v=text(e);
+   if(!times.length&&/(?:GMT|UTC)\s*\+0?9(?::00)?\b/i.test(v)){
+    const marks=[...v.matchAll(/(\d{1,2})월\s*(\d{1,2})일(?:\s*\([^)]+\))?\s*(오전|오후)\s*(\d{1,2}):(\d{2})/g)];
+    for(const [,m,d,ap,hr,min] of marks){
+     if(+hr<1||+hr>12||+min>59||+d<1||+d>31||+m<1||+m>12)return false;
+     times.push(Date.UTC(+m===12?2026:2027,+m-1,+d,(+hr%12)+(ap==='오후'?12:0)-9,+min));
+    }
+   }
+   if(times.length!==2||!times.every(Number.isFinite))return null;
+   return times[0]<=now&&now<times[1]+(times[1]%60000===0?60000:0);
+  }
+  function currentRound(e,parent){
+   const v=text(e);
+   const dates=dateRange(e),outer=parent?dateRange(parent):null;
+   if(dates===false||outer===false||ended.test(v)||!timedWatch.test(v))return false;
+   const rounds=[...v.matchAll(/\bday\s*[:#.-]?\s*(\d+)\b|(\d+)\s*일\s*차/ig)].map(m=>Number(m[1]||m[2]));
+   const liveWindow=dates===true||outer===true;
+   if(day>5&&!liveWindow)return false;
+   if(rounds.length)return rounds.length===1&&(rounds[0]===day||day===6&&rounds[0]===5&&liveWindow);
+   return liveWindow;
+  }
+  function validArena(row,parent){
+   const v=text(row),links=all(row,gameLink);
+   if(!inside(row)||!v||v.length>4000||banned(row)||links.some(a=>!arenaLink(a)))return false;
+   if(all(row,'h2,h3,h4,h5,p,span').some(t=>game.test(text(t))))return false;
+   return currentRound(row,parent);
+  }
+  function arenaButton(b){
+   if(!inside(b)||!shown(b)||b.disabled||b.form||b.closest('a,form,[aria-disabled=true]')||b.querySelector('a,button,input,[role=button]')||
+      getComputedStyle(b).pointerEvents==='none'||banned(b)||dateRange(b)===false)return false;
+   const v=text(b),info=v+' '+hiddenLabel(b);
+   return v.length<360&&arenaHeader.test(v)&&!ended.test(info)&&!/시청|받기|수령|연결|로그인|claim|watch|connect|redeem|sign in|login/i.test(info)&&
+    (b.hasAttribute('aria-expanded')||b.hasAttribute('aria-controls')||b.closest('h2,h3,h4,h5,[role=heading]')||/campaign/i.test(b.dataset.aTarget||''));
+  }
+  if(isArena&&scan.open){
+   // An open offer can identify itself by a category link. Do not treat a group
+   // containing several campaigns as one offer.
+   for(const row of all(main,card)){
+    if(!inside(row)||row.querySelector('[aria-expanded],article,section')||!all(row,gameLink).some(arenaLink))continue;
+    if(validArena(row,null))return result('active');
+   }
+   const b=all(main,controls).find(arenaButton);
+   if(b){
+    const target=document.getElementById(b.getAttribute('aria-controls')||'');
+    const owner=b.parentElement.closest(card);
+    const scope=target&&inside(target)&&after(target,b)?target:owner||b.parentElement;
+    if(scope&&scope!==main&&inside(scope)&&b.getAttribute('aria-expanded')!=='false'){
+     const offers=all(scope,'article,section,[data-test-selector*="campaign"],[data-a-target*="campaign"],[role=region],h3,h4,h5,[role=heading],p,span');
+     for(const offer of offers){
+      if(!after(offer,b)||!timedWatch.test(text(offer)))continue;
+      const root=offer.closest('article,section,[role=region]');
+      const enclosing=root&&scope.contains(root)?root:null;
+      if(enclosing&&banned(enclosing))continue;
+      if(all(scope,controls).some(x=>x!==b&&after(x,b)&&after(offer,x)&&x.hasAttribute('aria-expanded')))continue;
+      for(let node=enclosing||(offer.matches('p,span,h3,h4,h5,[role=heading]')?offer.parentElement:offer);node&&scope.contains(node);node=node.parentElement){
+       if(banned(node)||node.querySelectorAll('article').length>1)break;
+       if(validArena(node,b))return result('active');
+       if(node===scope||node===enclosing)break;
+      }
+     }
+    }
+    if(!scan.clicked&&b.getAttribute('aria-expanded')!=='true'&&!shown(target)){
+     scan.clicked=true;scan.pause=now+4200;b.click();return wait();
+    }
+   }
+  }
+
+  if(!isArena){
+  function header(b){
+   if(!inside(b)||!shown(b)||b.disabled||b.form||b.closest('a,form,[aria-disabled=true]')||
+      b.querySelector('a,button,input,[role=button]')||getComputedStyle(b).pointerEvents==='none')return false;
+   const v=text(b),info=v+' '+hiddenLabel(b);
+   return v.length<350&&!bad.test(info)&&!/시청|받기|수령|열기 링크|연결|로그인|결제|claim|watch|connect|redeem|sign in|login/i.test(info)&&
+    /^(?:Escape from Tarkov|이스케이프 프롬 타르코프)(?:\s+(?:Escape from Tarkov|이스케이프 프롬 타르코프))?\s+Battlestate Games(?:\s|$)/i.test(v)&&
+    (b.hasAttribute('aria-expanded')||b.hasAttribute('aria-controls')||b.closest('h2,h3,h4,h5,[role=heading]')||/campaign/i.test(b.dataset.aTarget||''));
+  }
+  const button=scan.button?.isConnected&&header(scan.button)?scan.button:all(main,controls).find(header);
+  function eligible(e,exact){
+   const v=text(e),links=all(e,gameLink);
+   if(!inside(e)||!v||v.length>3200||paid(e)||links.some(a=>!eft(a)))return false;
+   const matches=[...v.matchAll(winter)];
+   if(matches.length)return matches.length===1&&day>=1&&day<=9&&Number(matches[0][1])===day&&
+     (watch.test(v)||exact&&links.length&&all(e,'h2,h3,h4,h5,p,span').some(t=>game.test(text(t))));
+   return !season.test(v)&&watch.test(v);
+  }
+  // Already expanded legacy cards require their own main-game evidence.
+  if(scan.open)for(const row of all(main,card)){
+   if(!inside(row)||row.querySelector('[aria-expanded=false]')||row.querySelectorAll('article').length>1)continue;
+   const links=all(row,gameLink);
+   if(!links.length&&!all(row,'p,span,h2,h3,h4,h5').some(e=>game.test(text(e))))continue;
+   if(eligible(row,true))return result('active');
+  }
+  if(button){
+   const target=document.getElementById(button.getAttribute('aria-controls')||'');
+   const owner=button.closest(card);
+   const scope=target&&inside(target)&&after(target,button)?target:owner&&owner!==button?owner:button.parentElement;
+   if(scope&&scope!==main&&inside(scope)){
+    // The subscription reward can share an accordion with the free daily reward.
+    // Never borrow the watch text of another game, sibling day or paid offer.
+    const days=titles.filter(t=>scope.contains(t)&&after(t,button)&&Number(text(t).match(title)?.[1])===day);
+    for(const t of days){
+     if(all(scope,controls).some(x=>x!==button&&after(x,button)&&after(t,x)&&x.hasAttribute('aria-expanded')))continue;
+     for(let node=t.parentElement;node&&scope.contains(node);node=node.parentElement){
+      if(paid(node)||all(node,gameLink).some(a=>!eft(a)))break;
+      if(eligible(node,false)&&!node.querySelector('article')&&
+        (!node.closest('article')||!paid(node.closest('article'))))return result('active');
+      if(node===scope||node.matches('article'))break;
+     }
+    }
+   }
+   if(!scan.clicked&&button.getAttribute('aria-expanded')!=='true'&&!shown(target)){
+    scan.clicked=true;scan.button=button;scan.pause=now+4200;
+    button.click();
+    return wait();
+   }
+  }
+  }
+  if(now<scan.pause||now<scan.next)return wait();
+  const bottom=host===document.scrollingElement?innerHeight:host.getBoundingClientRect().bottom;
+  if(end&&end.getBoundingClientRect().top<bottom)return result('none');
+  if(!scan.open&&!pre&&!scan.steps)return wait();
+  if(scan.steps>=96)return result('none');
+  const prev=host.scrollTop;
+  host.scrollTop=prev+Math.max(45,Math.floor(host.clientHeight*.73));
+  if(host.scrollTop<=prev+1){
+   scan.bottom??=now;
+   if(now-scan.bottom>=4000)return result('none');
+  }else{
+   delete scan.bottom;
+   scan.steps++;scan.next=now+710;
+  }
+  return wait();
+ };
+})();
+
+;
+// Old clients suspend playback for any 'action'. A fully eligible campaign with an
+// unreadable reward is viewable, but supplies no dispatch target. Only downgrade
+// this read-only result. Never alter an actual claim, its verification or any gate.
+(() => {
+  'use strict';
+  const scan=window.pocketInventory;
+  window.pocketInventory=(action,target,native)=>{
+    const res=scan(action,target);
+    if(native!==true && action==='scan' && res.state==='action' && res.claimBlocked===true &&
+       res.active===true && !res.authRequired && !res.target && res.available===0)
+      return {...res,state:'none',message:'보상 구분이 어려워 수령만 보류했어요. 시청은 계속해요.'};
+    return res;
+  };
+})();
