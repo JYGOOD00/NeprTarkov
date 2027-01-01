@@ -1,0 +1,83 @@
+#rwPanel,#rwPanel *{box-sizing:border-box;min-width:0}
+#rwPanel{background:#101e24;color:#e9f2f4;font:13px/1.42 "Segoe UI","Malgun Gothic",sans-serif;overflow-wrap:anywhere;padding:7px 10px;border-bottom:1px solid #385052}
+#rwPanel[hidden],#rwChip[hidden],#railHud.rwCovered,#worth.rwCovered{display:none!important}
+#rwPanel small,#rwChip small{display:block;margin:0;color:#afc2c5;font-size:11.5px;line-height:1.45}
+#rwPanel button,#rwPanel select{font:inherit;font-weight:600;padding:5px 8px;border:1px solid #375051;background:#1c3237;border-radius:7px;color:#dcf3f1;cursor:pointer;min-height:28px}
+#rwPanel button:hover,#rwPanel button[aria-expanded=true]{background:#28494c;color:#a2f8dc}
+#rwPanel .rwBar{display:flex;gap:5px;align-items:center;font-size:12px;color:#81e6c7}
+#rwPanel .rwBar>b{margin-right:auto}
+#rwPanel .rwBar .rwWarn{color:#ffc279}
+#rwPanel .rwMain{margin:5px 0 1px}
+#rwPanel .rwMain>strong{display:block;font-size:15px;line-height:1.3;margin:1px 0 4px;letter-spacing:-.2px}
+#rwPanel .rwMoney{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;color:#ffe19c}
+#rwPanel .rwPlan{margin:3px 0 1px;color:#d9e6ec}
+#rwPanel .rwPlan b{color:#8cf5c9}
+#rwPanel .rwLevels,#rwPanel .rwGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin:4px 0}
+#rwPanel .rwGrid{grid-template-columns:.68fr .9fr 1.22fr 1.22fr;font-variant-numeric:tabular-nums}
+#rwPanel .rwGrid>div{background:#1b2c33;padding:4px 2px;border-radius:5px;text-align:center}
+#rwPanel .rwGrid strong{font-size:14px;color:#fff}
+#rwPanel .rwGrid i{display:block;font-size:11px;line-height:1.22;font-weight:650;font-style:normal;color:#aabebf}
+#rwPanel .rwGrid .rwUp{color:#81e6ba}
+#rwPanel .rwGrid .rwDown{color:#ffaa97}
+#rwPanel .rwLevels span{font-size:11.5px;text-align:center;color:#afbbc7;background:#253039;border-radius:4px;padding:3px 1px}
+#rwPanel .rwLevels .rwL4{background:#1a4135;color:#87ffbd}
+#rwPanel .rwLevels .rwL5{background:#143c68;color:#88ceff}
+#rwPanel .rwLevels .rwL6{background:#472f6b;color:#e9bcff}
+#rwPanel .rwLevels .rwMid{color:#ffcf8f;background:#403729}
+#rwPanel .rwVs{font-size:12px;color:#b6d1da}
+#rwPanel .rwWeapon{font-size:12px;display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:8px;margin:6px 0 4px}
+#rwPanel select{width:100%;font-size:13px}
+#rwPanel .rwCompat{color:#f1d994;margin-bottom:4px}
+#rwPanel .rwPrevious,#rwPanel .rwChoices button,#rwPanel .rwHistory button{display:block;text-align:left;margin:5px 0 0;width:100%;overflow-wrap:anywhere}
+#rwPanel .rwPrevious{background:#1a292e;color:#cddadb;border-color:#354b50}
+#rwPanel .rwChoices{margin-top:5px}
+#rwPanel .rwHistory{padding-bottom:6px;border-bottom:1px solid #375350}
+#rwPanel .rwWeapon,#rwPanel .rwWeapon select{color:#dcebea;text-decoration:none}
+#rwPanel .rwBar>b:not(.rwWarn),#rwPanel .rwLevels span>b{color:inherit}
+
+#rwPanel{border:1px solid #325255;border-radius:11px;margin-top:9px;padding:10px}
+#rwPanel button,#rwPanel select{min-height:39px}
+#rwPanel .rwGrid strong{font-size:13px}
+#rwChip{position:absolute;display:block;bottom:8px;left:9px;width:min(338px,calc(100% - 76px));padding:7px 10px;min-height:0;z-index:2;border:1px solid #3c8573;border-radius:10px;background:#0c2023f5;color:#96f6d5;font-size:12px;text-align:left;box-shadow:0 3px 10px #0005}
+#rwChip strong,#rwChip small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#viewport:has(#rwChip:not([hidden])) #legend{bottom:68px;max-width:calc(100% - 75px)}
+@media(max-width:350px){#rwPanel{padding:7px}#rwPanel .rwBar{font-size:11px}#rwPanel .rwBar button{padding:4px 6px}}
+
+/* Shared quest / hideout / crafting quantities. Partial totals never treat an unknown as zero. */
+.rwNeed{min-width:0;display:block;margin:6px 0 2px;line-height:1.35;font-size:13px;color:#dce7ea;overflow-wrap:anywhere;container:needBox / inline-size}
+.rwNeedGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;font-variant-numeric:tabular-nums}
+.rwNeedGrid>span{background:#213238;color:#b8cdd2;padding:4px 1px;text-align:center;font-size:11px;border-radius:5px}
+.rwNeedGrid>span>b{display:block;font-size:15px;font-weight:750;color:#f2f7f8;line-height:1.2}
+.rwNeedGrid>span.rwMissing>b,.rwNeedMini>span>b{color:#f4d59a}
+.rwNeedGrid>span:last-child{background:#193f38;color:#9fe5d0}
+.rwNeedGrid>span:last-child>b,.rwNeedMini>span:last-child>b{color:#8df6d3}
+.rwNeedRow{display:flex;gap:6px;align-items:center;justify-content:space-between;margin-top:5px}
+.rwNeedRow>div{min-width:0}
+.rwNeedRow strong{font-size:13px;color:#b7eed8}
+.rwNeed small,#rwPanel .rwNeed small{display:block;margin:2px 0 0;font-size:11.5px;line-height:1.35;color:#b5c7cd}
+.rwNeed small.rwNeedNote,#rwPanel .rwNeed small.rwNeedNote{color:#f4cc82}
+#rwPanel .rwNeed button,#dock .rwNeed button{flex:none;white-space:nowrap;padding:4px 8px;font-size:12px;line-height:1.3;border:1px solid #3a6564;color:#a8f7dc;background:#173635;border-radius:6px;min-height:30px}
+#rwPanel .rwNeed button:hover,#dock .rwNeed button:hover{background:#22534a}
+.rwNeedMini{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;row-gap:1px;color:#bed0d4;font-size:11.5px;font-weight:500;line-height:1.5;margin:3px 0 0;font-variant-numeric:tabular-nums}
+.rwNeedMini>span{display:inline-block;overflow-wrap:anywhere}
+.rwNeedMini>span>b{font-size:12px}
+.rwNeedMini>span:last-child{color:#96e7d3}
+.rwRowInfo{display:block;min-width:0}
+@container needBox (max-width:235px){.rwNeedGrid>span>b{font-size:13px}.rwNeedGrid>span{font-size:10px}.rwNeedRow{font-size:12px}}
+#worth.rwUsingPlan article>h2.green,#worth.rwUsingPlan article>h2.green+p{display:none}
+#rwPanel .rwNeed button{min-height:40px;min-width:56px}
+#rwChip .rwNeedMini{font-size:10.5px;gap:1px 6px;margin-top:1px}
+#rwChip .rwNeedMini b{font-size:11px}
+#viewport:has(#rwChip:not([hidden]) .rwNeedMini) #legend{bottom:83px}
+#priceList .rwNeedMini,#worth .rwNeedMini{justify-content:space-between;column-gap:5px}
+@media(max-width:350px){#rwPanel .rwNeedGrid>span>b{font-size:14px}#rwChip .rwNeedMini{column-gap:4px}}
+
+.rwNeedRow .rwStock{font-size:14px;font-weight:700;color:#f0f7fc;margin-bottom:1px;line-height:1.4;font-variant-numeric:tabular-nums}
+.rwNeedRow .rwStatus.short{color:#ffac94}
+.rwNeedRow .rwStatus.unknown,.rwNeed small.rwFIR,#rwPanel .rwNeed small.rwFIR{color:#ffda85;font-size:12.5px}
+.rwNeedRow .rwStatus.met{color:#7ee5bf}
+#rwDeck:has(#rwPanel:not([hidden]) .rwUses) #railHud .wCard.rwUsingPlan .kUses{display:none}
+.rwCompareInfo .rwUses{margin-top:4px}
+.rwCompareInfo .rwUsage{padding:5px 0}
+#rwPanel:not([hidden]):has(.rwUses) ~ #worth.rwUsingPlan article>ul{display:none}
+

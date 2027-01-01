@@ -1,0 +1,802 @@
+// PvE raid planning. Local crafting goals and confirmed game data only.
+;(()=>{
+'use strict'
+const mobile=true
+const catalog=mobile?ref:DB
+const byItem=new Map(catalog.items.map(i=>[i.id,i]))
+const locations=mobile?window.MobileQuestData?.resources?.guide:typeof questResources!=='undefined'?questResources.guide:null
+const clean=x=>String(x??'').replace(/[\u0000-\u001f]/g,'')
+const h=x=>clean(x).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
+const nf=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:3}),num=x=>nf.format(x)
+const idOK=id=>typeof id==='string'&&/^[a-f0-9]{24}$/.test(id)
+const own=(v,k)=>!!v&&Object.prototype.hasOwnProperty.call(v,k)
+const value=n=>Number.isSafeInteger(n)&&n>=0&&n<=999999999
+const itemName=id=>{const i=byItem.get(id);return clean(i?.n||i?.name||i?.e||'물품명 미확인')}
+const atlas=new Map((window.QuestAtlas?.tasks||[]).map(t=>[t.id,t]))
+const itemHere=(id,slug)=>locations?.[id]?.places?.includes(slug)
+const dateOK=n=>Number.isSafeInteger(n)&&n>=1577836800000&&n<=Date.now()+300000
+const appraisalTasks={...window.MobileQuestData?.tasks,...window.AppraisalCatalog?.taskDelta}
+function snapshot(){
+ const area=mobile?region:map
+ const slug=mobile?area.slug:area.n
+ const name=mobile?area.name:names[maps.indexOf(area)]||area.n
+ const stations=mobile?window.EFT_HIDEOUT?.stations||[]:DB.stations
+ const active=[],stock=new Map(),known=new Map()
+ let skipped=0,progress=null
+ if(mobile){
+  progress=typeof window.raidProgress==='function'?window.raidProgress():online()?s:null
+  for(const row of progress?.held||[]){
+   if(!byItem.has(row.id)||!value(row.count))continue
+   const scan=row.source==='scan'
+   if(scan?(!dateOK(row.at)||row.count===0||row.count>9999):row.source!=='manual')continue
+   stock.set(row.id,{n:row.count,scan,fir:value(row.fir)&&row.fir<=row.count?row.fir:null})
+  }
+  for(const row of progress?.hideout||[]){
+   if(row.source==='manual'||row.source==='scan'&&dateOK(row.at))known.set(row.id,row.level)
+  }
+  for(const row of progress?.quests||[]){
+   const t=appraisalTasks[row.id],info=atlas.get(row.id)
+   if(!t||!Array.isArray(row.objectiveIds)){skipped++;continue}
+   const pending=new Set(row.objectiveIds)
+   const obj=t.obj.filter(o=>!o.opt&&pending.has(o.id))
+   if(obj.length)active.push({id:row.id,n:info?.name||row.name||'진행 임무',obj,maps:t.maps||[]})
+  }
+ }else{
+  for(const t of DB.tasks)if(questDesk.active(t)){
+   const obj=t.obj.filter(o=>!o.opt&&!store[o.id])
+   if(obj.length)active.push({id:t.id,n:t.n,obj,maps:t.maps||[]})
+  }
+  function reading(id,manual,samples){
+   if(own(manual,id))return value(manual[id])?{n:manual[id],scan:false}:null
+   const r=samples?.[id]
+   return r&&!vision.skip?.[id]&&dateOK(r.time)&&value(r.value)&&r.value>0&&r.value<=9999?{n:r.value,scan:true}:null
+  }
+  for(const st of stations){
+   const r=reading(st.id,levels,vision.stations)
+   if(r)known.set(st.id,r.n)
+  }
+  for(const id of new Set([...Object.keys(qty),...Object.keys(vision.items||{})])){
+   const r=reading(id,qty,vision.items)
+   if(r&&byItem.has(id))stock.set(id,{...r,fir:own(fir,id)&&value(fir[id])&&fir[id]<=r.n?fir[id]:null})
+  }
+ }
+ return {slug,name,area,active,stations,known,stock,skipped,progress}
+}
+function supply(id,required,raid,stock){
+ const have=stock.get(id),held=have?.n
+ const validFIR=held===0?0:have?.fir
+ const pending=raid>0&&validFIR==null
+ const short=Math.max(0,required-(held??0))
+ const firLeft=Math.max(0,raid-(validFIR??0))
+ // FIR is a subset of the total. A scan is a lower bound, never an exact deficit.
+ const gap=Math.max(short,pending?0:firLeft)
+ const met=!!have&&!pending&&gap===0
+ const amount=!have?'보유 미확인':(have.scan?'인식 최소 ':'보유 ')+num(held)
+ const status=!have?'수량 확인':met?'수량 충족':!gap?'FIR 확인':have.scan?'최대 '+num(pending?Math.max(gap,raid):gap)+' 부족':(pending&&gap<raid?'최소 ':'')+num(gap)+' 부족'
+ const line=amount+' / 필요 '+num(required)+(raid?' · FIR '+(pending?'미확인':num(validFIR))+' / '+num(raid):'')
+ return {id,count:met?0:Math.max(gap,firLeft),fir:firLeft,unknown:!have||pending||!!have.scan,met,status,line,required,raid}
+}
+function candidates(id,slug){
+ const found=window.raidNav?.candidates?.(id)||[]
+ const here=found.find(m=>m.slug===slug&&m.count>0)
+ return {local:!!(here||itemHere(id,slug)),pick:here||found.find(m=>m.count>0)}
+}
+// Only quantities for the game are used. A workbench tool is reserved once, not once per run.
+const recipes=window.RaidRecipes?.recipes||[],recipeIndex=new Map(recipes.map(r=>[r.id,r]))
+const defaults=recipes.filter(r=>r.kind==='case'&&r.station==='화장실').map(r=>({id:r.id,n:1}))
+const savedKey='nepr.craft.targets.v1'
+function readSetting(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}}
+function saveSetting(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}}
+function targets(list){
+ const m=new Map()
+ for(const row of list||[])if(recipeIndex.has(row?.id)&&value(row.n)&&row.n>=1&&row.n<=99)m.set(row.id,row.n)
+ return m
+}
+const targetList=m=>Array.from(m,([id,n])=>({id,n}))
+const fromDisk=readSetting(savedKey)
+let ownGoals=targets(Array.isArray(fromDisk)?fromDisk:defaults)
+let follow=mobile&&readSetting('nepr.craft.usePc.v1')!==false
+function context(){
+ const ctx=snapshot()
+ ctx.handed=submitted()
+ ctx.remote=mobile&&Array.isArray(ctx.progress?.crafts)
+ ctx.follow=ctx.remote&&follow
+ ctx.goals=ctx.follow?targets(ctx.progress.crafts):ownGoals
+ ctx.questUnknown=mobile?(!Array.isArray(ctx.progress?.quests)||!!ctx.progress?.questIncomplete):false
+ return ctx
+}
+function usePlans(qty){
+ const data=targetList(qty)
+ if(!saveSetting(savedKey,data))return false
+ ownGoals=qty
+ if(mobile){follow=false;saveSetting('nepr.craft.usePc.v1',false)}
+ return true
+}
+const precise=n=>Math.round(n*1000)/1000
+const objectiveLabel={giveItem:'제출',plantItem:'설치',mark:'표식',useItem:'사용'}
+const sections=['q','h','c'],headings={q:'퀘스트',h:'은신처',c:'제작'}
+const caseTitle=r=>itemName(r.out)
+function model(ctx){
+ const rows=new Map(),groups=[],seen=new Set()
+ let unverified=0
+ const at=id=>{
+  let entry=rows.get(id)
+  if(!entry){
+   entry={id,q:0,h:0,c:0,total:0,fir:0,unknownH:0,unknownRefs:[],refs:[],extraCrafts:[],tools:[],alternatives:[],upcoming:[]}
+   rows.set(id,entry)
+  }
+  return entry
+ }
+ const add=(id,n,raid,title,kind,more={})=>{
+  if(!byItem.has(id)||!Number.isFinite(n)||n<=0)return
+  const x=at(id)
+  x[kind]=precise(x[kind]+n)
+  x.total=precise(x.total+n)
+  if(raid)x.fir+=n
+  if(raid==null)x.uncertainRule=true
+  x.refs.push({kind,title,n,raid,...more})
+ }
+ for(const t of ctx.active)for(const o of t.obj){
+  if(!own(objectiveLabel,o.type)||o.opt||seen.has(o.id)||!value(o.c)||!o.c)continue
+  seen.add(o.id)
+  const list=[...new Set(o.ids||[])],ids=list.filter(id=>byItem.has(id))
+  const tag=o.tagLevel||(['60e8174d0367e10a450f7818','60e81795479eef59b01b0bdf'].includes(o.id)?20:0)
+  const title=t.n+' · '+objectiveLabel[o.type]
+  const amount=o.c-delivered(o,ctx),requiredFIR=condition(o)
+  if(!amount)continue
+  if(list.length===1&&ids.length===1&&!tag)add(ids[0],amount,requiredFIR,title,'q',{qid:t.id,oid:o.id})
+  else if(ids.length){
+   groups.push({title,qid:t.id,ids,n:amount,fir:requiredFIR,tag})
+   for(const id of ids)at(id).alternatives.push({title,n:amount,raid:requiredFIR,tag,qid:t.id})
+  }
+ }
+ for(const st of ctx.stations){
+  const lv=ctx.known.get(st.id)
+  const known=value(lv)&&(lv===0||st.lv.some(l=>l.level===lv))
+  if(!known)unverified++
+  for(const l of st.lv){
+   if(known&&l.level<=lv)continue
+   const title=st.n+' Lv.'+l.level
+   for(const r of l.r||[]){
+    if(!byItem.has(r.id)||!value(r.c)||!r.c)continue
+    if(known)add(r.id,r.c,r.f,title,'h',{station:st.id,level:l.level})
+    else{
+     const row=at(r.id)
+     row.unknownH+=r.c
+     row.unknownRefs.push({title,n:r.c,raid:r.f,station:st.id,level:l.level})
+    }
+   }
+  }
+ }
+ for(const recipe of recipes){
+  const count=ctx.goals.get(recipe.id)||0,title=caseTitle(recipe)
+  for(const part of recipe.r){
+   if(!byItem.has(part.id)||!(part.c>0))continue
+   const x=at(part.id)
+   if(!count)x.extraCrafts.push({title,n:part.c,tool:!!part.tool,rid:recipe.id})
+   else if(part.tool)x.tools.push({title,n:part.c,rid:recipe.id})
+   else add(part.id,precise(count*part.c),false,title+' · '+count+'회','c',{rid:recipe.id,functional:!!part.functional})
+  }
+ }
+ const finished=new Map()
+ function get(id){
+  if(finished.has(id))return finished.get(id)
+  const x=at(id),held=ctx.stock.get(id)
+  const info=supply(id,x.total,x.fir,ctx.stock)
+  const toolN=Math.max(0,...x.tools.map(t=>t.n))
+  const row={...info,...x,toolN,firLeft:info.fir,held:held?.n??null,scan:!!held?.scan,heldFir:held?.fir??null,unknownLevels:unverified,
+   questUnknown:ctx.questUnknown,offline:!!ctx.progress?.offline,partial:ctx.questUnknown||x.unknownH>0||!!ctx.skipped}
+  if(x.total===0){row.status=toolN?'도구 '+num(toolN):x.unknownH?'레벨 확인':x.alternatives.length?'대체 가능':'선택 전';row.met=false}
+  if(row.partial&&row.met)row.status='확인분 충족'
+  if(row.uncertainRule){row.unknown=true;if(row.met){row.met=false;row.status='조건 확인'}}
+  finished.set(id,row)
+  return row
+ }
+ return {ctx,rows,groups,unverified,get}
+}
+let cachedModel=null
+function liveModel(){
+ if(!cachedModel){
+  cachedModel=model(context())
+  // Lists can ask for thousands of item lookups in one render.
+  queueMicrotask(()=>{cachedModel=null})
+ }
+ return cachedModel
+}
+function need(id){return liveModel().get(id)}
+function usages(item){
+ const n=need(item.id)
+ const refs=n.refs.map(a=>a.title+' ×'+num(a.n)+(a.raid?' FIR':''))
+ const other=(item.uses||[]).filter(t=>!t.includes('Lv.')&&!t.startsWith('임무 · '))
+ return [...new Set([...refs,...other])]
+}
+function farming(ctx,m=model(ctx)){
+ const all=[]
+ for(const [id,x] of m.rows){
+  if(!x.total&&!x.toolN&&!x.unknownH&&!x.alternatives.length)continue
+  all.push({...m.get(id),...candidates(id,ctx.slug)})
+ }
+ const priority=r=>r.q?0:r.h?1:r.c?2:3
+ all.sort((a,b)=>priority(a)-priority(b)||Number(b.local)-Number(a.local)||Number(b.fir>0)-Number(a.fir>0)||itemName(a.id).localeCompare(itemName(b.id),'ko'))
+ return {all,groups:m.groups,unverified:m.unverified}
+}
+function items(){
+ return farming(context()).all.filter(r=>r.total>0&&!r.met).map(r=>({id:r.id,count:r.count,fir:r.firLeft,unknown:r.unknown,local:r.local}))
+}
+
+// Public PvE extract costs, keyed to the matching Android catalog and name.
+// A snapshot for the current map provides the selected faction and overrides these values.
+const pcFees={"stamp":"2026-12-27T06:43:50.038Z","maps":{"customs":[["Dorms V-Ex",20000]],"woods":[["Bridge V-Ex",5000]],"shoreline":[["Road to North V-Ex",5000]],"interchange":[["Power Station V-Ex",20000]],"streets-of-tarkov":[["Primorsky Ave Taxi V-Ex",5000]],"ground-zero":[["Police Cordon V-Ex",5000]],"ground-zero-21":[["Police Cordon V-Ex",5000]]}}
+function exitsFor(ctx){
+ if(!mobile)return available().filter(x=>x.item==='5449016a4bdc2d6f028b456f'&&x.c>0).map(x=>[x.n,x.c])
+ if(online()&&s.map===ctx.slug&&Array.isArray(s.exits)){
+  return s.exits.flatMap(e=>{
+   const amount=/(?:₽\s*([0-9,]+)|([0-9,]+)\s*₽)/.exec(e.cost||'')
+   const n=amount&&Number((amount[1]||amount[2]).replaceAll(',',''))
+   return value(n)&&n>0?[[e.name,n]]:[]
+  })
+ }
+ if(ref.stamp!==pcFees.stamp)return []
+ return (pcFees.maps[ctx.slug]||[]).filter(([n])=>ctx.area.exits.some(e=>e.name===n))
+}
+function ready(ctx){
+ const equipment=new Map(),missions=[]
+ const gear=mobile?window.MobileQuestData?.refs:typeof questGearRefs!=='undefined'?questGearRefs:null
+ function put(type,ids,n,t,raid){
+  ids=[...new Set(ids||[])].filter(id=>byItem.has(id))
+  if(!ids.length||!value(n)||n<1)return
+  const code=type+'-'+ids.slice().sort().join('-')
+  const row=equipment.get(code)||{type,ids,n:0,raid:0,titles:new Set(),code}
+  row.n=type==='열쇠'?1:row.n+n
+  if(raid)row.raid+=n
+  row.titles.add(t.n)
+  equipment.set(code,row)
+ }
+ for(const t of ctx.active){
+  const local=[]
+  for(const o of t.obj){
+   if(!['visit','shoot','extract','mark','plantItem','plantQuestItem','useItem','findItem','findQuestItem'].includes(o.type))continue
+   const info=atlas.get(t.id)?.objectives.find(v=>v.id===o.id)
+   const points=[...(info?.points||[]),...(info?.extra||[])]
+   const here=points.some(p=>p.slug===ctx.slug)||o.z?.some(p=>p[0]===ctx.area.id)
+   const maps=o.maps?.length?o.maps:points.length||o.z?.length?[]:t.maps
+   if(!here&&!maps.includes(ctx.area.id))continue
+   local.push(clean(info?.text||o.text||'임무 목표 확인'))
+   for(const ids of gear?.[o.id]?.keys||[])put('열쇠',ids,1,t,false)
+   if(['mark','plantItem','useItem'].includes(o.type))put(({mark:'표식기',plantItem:'설치',useItem:'사용'})[o.type],o.ids,o.c,t,o.f)
+  }
+  if(local.length)missions.push({id:t.id,title:t.n,local})
+ }
+ const order=['열쇠','표식기','설치','사용']
+ return {missions,kit:[...equipment.values()].sort((a,b)=>order.indexOf(a.type)-order.indexOf(b.type)),fees:exitsFor(ctx)}
+}
+const root=document.createElement('dialog')
+root.id='raidPlanSheet'
+root.setAttribute('aria-labelledby','rpTitle')
+const btn=(act,text,cls='')=>'<button type="button" class="'+cls+'" data-rp="'+h(act)+'">'+h(text)+'</button>'
+root.innerHTML='<div class="rpHead"><div><small id="rpArea"></small><h2 id="rpTitle"></h2></div><button class="rpX" type="button" data-rp="close" aria-label="닫기">×</button></div>'+
+ '<div class="rpTabs">'+btn('farm','필요 수량')+btn('craft','제작 목표')+btn('ready','출격 체크')+'</div><div id="rpContent" tabindex="0"></div>'
+document.body.append(root)
+const view=root.querySelector('#rpContent')
+let tab='farm',timer=null,last='',checkArea='',filter='all'
+const checked=new Set()
+const note=t=>'<div class="rpNote">'+h(t)+'</div>'
+const tag=t=>'<span class="rpTag">'+h(t)+'</span>'
+const cap=(t,n='')=>'<h3>'+h(t)+(n!==''?' <span>'+h(n)+'</span>':'')+'</h3>'
+const sub=t=>'<small>'+h(t)+'</small>'
+const prices=(id,label='시세')=>btn('price:'+id,label,'rpPrice')
+function locate(id,pick){
+ if(!pick)return ''
+ return btn('map:'+id+':'+pick.slug,(pick.name||'후보지')+' '+num(pick.count)+'곳 ›','rpMap')
+}
+let query='',craftQuery='',craftFilter='case',focused='',levelsOpen=false,plansOpen=new Set()
+const fold=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s.·_()-]/g,'')
+const matchItem=(id,q)=>{
+ const i=byItem.get(id)
+ return !q||fold([itemName(id),i?.e,i?.a].join(' ')).includes(fold(q))
+}
+const countCell=(text,k,small=false)=>'<span class="rNum '+k+(small?' sm':'')+'">'+h(text)+'</span>'
+
+function cell(n,k,unknown=false){
+ const digits=n>=10000&&n%1000===0?num(n/10000)+'만':num(n)
+ const label=unknown?n?digits+'+?':'?':n?digits:'–'
+ return countCell(label,k+(n?'':' quiet'),label.length>5)
+}
+const subnav=(list,sel,prefix)=>'<div class="rpFilter">'+list.map(([key,label])=>'<button type="button" data-rp="'+prefix+':'+key+'" aria-pressed="'+(sel===key)+'">'+h(label)+'</button>').join('')+'</div>'
+function search(value,kind,label){
+ return '<div class="mxSearch"><input id="mx'+kind+'" type="search" value="'+h(value)+'" aria-label="'+label+'" placeholder="'+label+'" autocomplete="off" spellcheck="false">'+btn('clear:'+kind,'×','mxClear')+'</div>'
+}
+const quota=(label,n)=>'<b>'+h(label)+'</b> '+num(n)
+const cardFoot=(r,ctx)=>{
+ const i=byItem.get(r.id),val=i?.f>0?'플리 ₽'+num(i.f):'시세'
+ const canLocate=r.pick||candidates(r.id,ctx.slug).pick
+ return '<div class="rpActions">'+locate(r.id,canLocate)+prices(r.id,val)+(r.local&&!canLocate?tag('이 맵 수색 후보'):'')+'</div>'
+}
+const line=(title,n,raid=false,act='')=>'<div class="mxLine"><span>'+h(title)+(raid?' <i>FIR</i>':'')+'</span>'+(act?btn(act,'×'+num(n)+' ›','rpPlain'):'<b>×'+num(n)+'</b>')+'</div>'
+function breakdown(r,ctx){
+ const b=unitsStatus(r)
+ return '<div class="mxMore">'+sub(combine([b.stock,'필요 '+pieces(r.total),b.deficit]))+
+ (r.fir?sub('인레이드 보유 '+(b.found==null?'미확인':pieces(b.found))+' / 필요 '+pieces(r.fir)):'')+
+ (r.partial?sub('확인된 진행도만 합산했어요.'):'')+
+ (!mobile?'<div class="mxInput"><label>보유 <input type="number" min="0" max="999999999" inputmode="numeric" placeholder="미확인" data-mat="'+r.id+'" value="'+(r.scan?'':r.held??'')+'"></label><label>FIR <input type="number" min="0" max="999999999" inputmode="numeric" placeholder="미확인" data-found="'+r.id+'" value="'+(r.heldFir??'')+'"></label></div>':'')+
+ (mobile?btn('editHeld:'+r.id,'보유량 · FIR 확인 및 수정','rpMap'):'')+cardFoot(r,ctx)+usageHTML(r.id,'full',r,ctx)+'</div>'
+}
+const columnHeader=()=>'<div class="mxHead mxGrid"><span>물품 · 보유</span>'+sections.map(k=>countCell(headings[k],k)).join('')+countCell('합계','tot')+'</div>'
+function compactRow(r,ctx,expanded=false){
+ const stock=r.held===null?'보유 미확인':(r.scan?'최소 ':'보유 ')+num(r.held)
+ const badge=r.total>0?r.met?(r.partial?'확인분 충족':'충족'):r.held!=null?r.status:r.fir?'FIR '+num(r.fir):'':r.status
+ const title=itemName(r.id)
+ return '<details class="mxRow" data-line="'+r.id+'"'+(expanded?' open':'')+'><summary class="mxGrid"><span class="mxName"><b>'+h(title)+'</b><small>'+stock+(badge?' · <em class="'+(r.met?'met':r.unknown?'uncertain':'short')+'">'+h(badge)+'</em>':'')+'</small></span>'+
+ cell(r.q,'q',r.questUnknown)+cell(r.h,'h',r.unknownH>0)+cell(r.c,'c')+cell(r.total,'tot',r.partial)+'</summary>'+(expanded?breakdown(r,ctx):'')+'</details>'
+}
+function levelUI(ctx){
+ const stations=ctx.stations
+ return note('시설을 눌러 확인하거나 수정하세요. 미건설은 Lv.0, 미확인 시설은 합계에서 빠집니다.')+
+ '<div class="mxStations">'+stations.map(st=>btn('editStation:'+st.id,st.n+' · '+(ctx.known.has(st.id)?'Lv.'+ctx.known.get(st.id):'미확인'))).join('')+'</div>'
+}
+function farmUI(ctx){
+ const m=model(ctx),{all,groups,unverified}=farming(ctx,m)
+ if(focused&&byItem.has(focused)){
+  const r=m.get(focused)
+  return '<div class="rpSplit">'+btn('return','‹ 목록')+sub('물품별 필요 수량')+'</div>'+columnHeader()+compactRow(r,ctx,true)
+ }
+ const rows=all.filter(r=>r.total>0&&!r.met),done=all.filter(r=>r.total>0&&r.met)
+ const local=rows.filter(r=>r.local),firRows=rows.filter(r=>r.firLeft>0)
+ const pending=all.filter(r=>r.unknownH>0)
+ const choices=[['all','필요 '+rows.length],['local','이 맵 '+local.length],['fir','FIR '+firRows.length],['done','충족 '+done.length]]
+ if(pending.length)choices.push(['uncertain','미확인 시설'])
+ const filters=subnav(choices,filter,'filter')
+ const lookup=(query?all:({local,fir:firRows,done,uncertain:pending}[filter]||rows)).filter(r=>matchItem(r.id,query))
+ const seen=new Set(lookup.map(r=>r.id))
+ if(query)for(const [id,v] of m.rows)if(!seen.has(id)&&v.extraCrafts.length&&matchItem(id,query))lookup.push(m.get(id))
+ const opts=groups.filter(g=>!query||g.ids.some(id=>matchItem(id,query)))
+ const alt=opts.map(g=>'<details><summary>'+h(g.title)+' · 후보 중 '+num(g.n)+'개'+(g.fir?' FIR':'')+(g.tag?' · Lv.'+g.tag+' 이상':'')+'</summary>'+
+ '<div class="rpOptions">'+g.ids.map(id=>prices(id,itemName(id))).join('')+btn('task:'+g.qid,'목표 보기','rpMap')+'</div></details>').join('')
+ const tools=all.filter(t=>t.toolN&&matchItem(t.id,query))
+ const kit=tools.length?'<details><summary>반환 도구 '+tools.length+'종 · 합계 제외</summary>'+tools.map(t=>line(itemName(t.id),t.toolN,false,'single:'+t.id)).join('')+'</details>':''
+ const summary='<div class="mxTop">'+btn('levels','시설 레벨 '+(ctx.stations.length-unverified)+'/'+ctx.stations.length+(levelsOpen?' ▴':' ▾'),'mxLevel')+btn('craft','제작 목표 '+ctx.goals.size+'종 ›','mxCraft')+'</div>'
+ return summary+(levelsOpen?levelUI(ctx):'')+search(query,'Find','물품명으로 찾기')+
+ (query?sub('전체 조건에서 검색한 결과 '+lookup.length+'종'):filters)+
+ (filter==='uncertain'&&!query?note('나열한 시설은 아직 레벨을 몰라요. 물품을 눌러 단계별 참고 수량을 보세요.'):'')+
+ (unverified||ctx.questUnknown?note('?는 미확인, +?는 확인된 수량 외에 더 필요할 수 있다는 뜻이에요.'):'')+
+ (lookup.length?columnHeader()+lookup.map(r=>compactRow(r,ctx)).join(''):note(query?'일치하는 재료가 없어요.':'해당 조건에 남은 물품이 없어요.'))+
+ (filter==='all'||query?kit+(alt?cap('선택 가능한 대체품',opts.length)+sub('후보를 전부 모을 필요가 없어 합계에서 뺐어요.')+alt:''):'')+
+ note('미완료 필수 목표의 기준 수량과 시설의 남은 모든 단계, 선택한 제작 횟수를 합산해요. 부분 제출은 직접 확인하세요. FIR은 합계에 포함돼요.')
+}
+function materialCost(a,n){
+ const tool=a.tool,required=tool?a.c:precise(a.c*n)
+ return line(itemName(a.id)+(tool?' · 반환 도구':'')+(a.functional?' · 작동 상태':''),required,false,'single:'+a.id)
+}
+function recipeCard(r,ctx){
+ const count=ctx.goals.get(r.id)||0,n=count||1
+ const opts=r.r.filter(a=>!a.tool),tools=r.r.filter(a=>a.tool)
+ const special=(r.q||[]).map(q=>sub('임무 전용 · '+q.name+(q.c>0?' ×'+num(q.c*(q.consumed?n:1)):'')+(q.consumed===false?' · 도구':''))).join('')
+ const pricesText=opts.slice(0,3).map(p=>itemName(p.id)+' ×'+num(precise(p.c*n))).join(' · ')+(opts.length>3?' 외 '+(opts.length-3)+'종':'')
+ return '<div class="mxRecipe'+(count?' chosen':'')+'" data-recipe="'+r.id+'"><div class="rpSplit"><div><b>'+h(caseTitle(r))+'</b>'+sub(r.station+' Lv.'+r.level+' · '+(count?count+'회 → ':'1회 → ')+num(r.n*n)+'개')+'</div>'+
+ '<div class="mxRun">'+(count?btn('less:'+r.id,'−')+'<b>'+count+'</b>'+btn('more:'+r.id,'＋'):btn('more:'+r.id,'＋ 추가','mxPlus'))+'</div></div>'+
+ '<details data-formula="'+r.id+'"'+(plansOpen.has(r.id)?' open':'')+'><summary>'+h(pricesText||'제작 조건 보기')+'</summary>'+
+ (r.unlock?sub('해금 임무 · '+r.unlock):'')+(r.note?sub(r.note):'')+(r.editions?sub('에디션 제한 · '+[].concat(r.editions).join(', ')):'')+special+
+ opts.concat(tools).map(a=>materialCost(a,n)).join('')+
+ '<div class="rpActions">'+prices(r.out,'결과물 시세')+(count?btn('remove:'+r.id,'목표에서 빼기','rpPlain'):'')+'</div></details></div>'
+}
+function craftUI(ctx){
+ const category=craftFilter
+ const visible=recipes.filter(r=>craftQuery?matchItem(r.out,craftQuery)||r.r.some(a=>matchItem(a.id,craftQuery)):category==='selected'?ctx.goals.has(r.id):category==='any'||r.kind===category).sort((a,b)=>Number(b.station==='화장실'&&b.kind==='case')-Number(a.station==='화장실'&&a.kind==='case'))
+ const list=subnav([['case','케이스'],['important','주요 제작'],['selected','선택 '+ctx.goals.size],['any','전체 '+recipes.length]],category,'category')
+ return (ctx.remote?'<div class="mxTop">'+sub(ctx.follow?'PC 제작 목표 사용 중 · 변경하면 이 기기에만 적용돼요.':'이 기기의 제작 목표 사용 중')+(ctx.follow?'':btn('follow','PC와 맞추기'))+'</div>':'')+
+ sub('기본 목표는 탄창·수류탄 보관함과 스캐브 정크 박스 각 1회예요. 횟수는 직접 바꿀 수 있어요.')+
+ search(craftQuery,'Recipe','결과물 또는 재료 검색')+(craftQuery?sub('제작법 '+visible.length+'개'):list)+
+ '<div class="mxTop">'+btn('farm','재료 합계 보기 ›','mxCraft')+btn('default','기본값','rpPlain')+btn('empty','선택 해제','rpPlain')+'</div>'+
+ (visible.length?visible.map(r=>recipeCard(r,ctx)).join(''):note('해당 제작법이 없습니다.'))+
+ note('＋는 제작 횟수를 한 번 늘려요. 중간 재료를 직접 만들 경우 해당 제작법도 선택하세요. 실제 해금과 시설 사용 조건은 게임에서 확인하세요. 제작 자료 · Tarkov.dev PvE')
+}
+
+function check(code,title,desc,actions=''){
+ return '<div class="rpCard rpCheck"><label><input type="checkbox" data-check="'+h(code)+'" '+(checked.has(code)?'checked':'')+'><span><b>'+h(title)+'</b>'+sub(desc)+'</span></label>'+actions+'</div>'
+}
+function readyUI(ctx){
+ const {missions,kit,fees}=ready(ctx)
+ const packed=kit.map(row=>{
+  const {type,ids,n,raid,titles,code}=row
+  const title=type+' · '+ids.map(itemName).join(' / ')+(ids.length>1?' 중 선택':'')+' ×'+num(n)
+  const stock=ids.length===1?supply(ids[0],n,raid,ctx.stock).line+' · ':''
+  return check(code+'-'+n,title,stock+[...titles].join(' · '),
+   '<div class="rpActions">'+ids.map(id=>prices(id,ids.length>1?itemName(id):'시세 · 사용처')).join('')+'</div>')
+ }).join('')
+ const active=missions.map(t=>'<div class="rpCard rpQuest"><div class="rpSplit"><b>'+h(t.title)+'</b>'+btn('task:'+t.id,'목표 보기 ›','rpMap')+'</div>'+
+ t.local.map(x=>sub(x)).join('')+'</div>').join('')
+ const money=fees.map(([exit,amount])=>check('fee-'+exit+'-'+amount,exit+' · ₽'+num(amount),'차량 이용 시에만 준비 · 우호도에 따라 변동')).join('')
+ const data=window.EFT_SPAWNS?.maps?.[ctx.slug]
+ const zones=window.EFT_SNIPER_ZONES?.[ctx.slug]||(!mobile&&ctx.area.risk?.filter(z=>z[0]==='sniper'))||[]
+ const danger=[]
+ if(data){
+  const bosses=[...new Set(data.bosses.flatMap(x=>clean(x.name).split(/\s*\/\s*/)).filter(Boolean))]
+  if(bosses.length)danger.push('보스 후보 · '+bosses.join(', '))
+  if(data.hazards.length)danger.push('지뢰 위험 '+data.hazards.length+'곳')
+  if(data.marksmen?.length)danger.push('저격 스캐브 후보 '+data.marksmen.length+'곳')
+ }
+ if(zones.length)danger.push('저격 위험 구역 '+zones.length+'곳')
+ return '<div class="rpSplit"><b id="rpCheckCount"></b>'+btn('reset','체크 초기화','rpPlain')+'</div>'+
+ note('직접 챙긴 물품만 체크하세요. 창고 수량과 구분하며 퀘스트 진행도는 바꾸지 않습니다.')+
+ cap('준비물',kit.length)+(packed||note('현재 맵에서 확인된 필수 열쇠·표식기·설치 물품이 없습니다.'))+
+ cap('유료 탈출구')+(money||note('등록된 루블 비용 정보가 없습니다.'))+
+ cap('위험 확인')+(danger.length?check('danger',danger.join(' · '),'출현 후보와 위험 구역입니다. 실제 레이드 상황은 다를 수 있어요.'):note('등록된 위험 정보가 없습니다. 안전이 확인된 지역은 아닙니다.'))+
+ '<div class="rpActions">'+btn('exits','탈출구 보기 ›','rpMap')+btn('area','지도 보기 ›','rpMap')+'</div>'+
+ cap('이 맵의 진행 임무',missions.length)+(active||note('남은 필수 목표 중 이 맵으로 확인된 임무가 없습니다.'))
+}
+function updateChecks(){
+ const count=root.querySelector('#rpCheckCount')
+ if(!count)return
+ const checks=Array.from(view.querySelectorAll('[data-check]'))
+ count.textContent='준비 확인  '+checks.filter(i=>i.checked).length+' / '+checks.length
+}
+function paint(force=false,preserve=false){
+ if(!root.open)return
+ const ctx=context()
+ if(checkArea!==ctx.slug){checked.clear();checkArea=ctx.slug;filter='all';force=true}
+ const sig=JSON.stringify([ctx.slug,ctx.handed,ctx.active.map(t=>[t.id,t.obj.map(o=>o.id)]),[...ctx.known],[...ctx.stock],ctx.skipped,ctx.remote,ctx.follow,[...ctx.goals],ctx.progress?.offline,ctx.progress?.offline&&ctx.progress.updated,!!ctx.progress,tab==='ready'&&exitsFor(ctx)])
+ if(!force&&sig===last)return
+ last=sig
+ if(!force&&view.querySelector("input:focus,select:focus")){last="";return}
+ const scroll=force&&!preserve?0:view.scrollTop
+ const opened=force&&!preserve?[]:Array.from(view.querySelectorAll('details.mxRow[open]'),x=>x.dataset.line)
+ root.querySelector('#rpArea').textContent=ctx.name+'   /   PvE'
+ root.querySelector('#rpTitle').textContent=tab==='farm'?'개인 파밍 목록':tab==='craft'?'제작할 물품과 횟수':'출격 전 체크리스트'
+ for(const b of root.querySelectorAll('.rpTabs button'))b.setAttribute('aria-pressed',String(b.dataset.rp===tab))
+ const notice=mobile&&ctx.progress&&!Array.isArray(ctx.progress.held)?note('보유량을 확인하려면 PC 가이드를 2.1.9 이상으로 업데이트하세요.'):mobile&&!ctx.progress?note('PC에 연결하면 진행 중인 임무와 보유량을 반영합니다.'):
+  mobile&&ctx.progress.offline?note('오프라인 · 마지막 PC 자료'+(dateOK(ctx.progress.updated)?' '+new Date(ctx.progress.updated).toLocaleString('ko-KR'):'')+' 기준'):''
+ view.innerHTML=notice+(ctx.skipped?note('남은 목표를 확인할 수 없는 임무 '+ctx.skipped+'개는 제외했습니다.'):'')+(tab==='farm'?farmUI(ctx):tab==='craft'?craftUI(ctx):readyUI(ctx))
+ for(const d of view.querySelectorAll('details.mxRow'))if(opened.includes(d.dataset.line))d.open=true
+ view.scrollTop=scroll
+ updateChecks()
+}
+function open(k='farm'){
+ tab=['ready','craft'].includes(k)?k:'farm'
+ focused='';query='';craftQuery='';levelsOpen=false;bookmark=null
+ filter='all'
+ if(!root.open)root.showModal()
+ paint(true)
+ clearInterval(timer)
+ timer=setInterval(()=>{if(!document.hidden)paint()},3000)
+}
+function close(){
+ if(!root.open)return false
+ clearInterval(timer);timer=null
+ root.close()
+ view.replaceChildren();last=''
+ return true
+}
+function price(id){
+ if(!byItem.has(id))return
+ close()
+ if(!mobile){showWorth(byItem.get(id),'출격 준비');return}
+ window.hideoutUI?.choose('worth')
+ preview=byItem.get(id)
+ refreshPrices();go('prices');$('prices').scrollTop=0
+}
+function task(id){
+ if(!idOK(id))return
+ close()
+ if(!mobile){goQuest(id);return}
+ if(!atlas.has(id)){window.RaidLink?.openEditor('quests',id);return}
+ const title=atlas.get(id)?.name||''
+ $('qsearch').value=title
+ qLimit=18;questUI.search();go('tasks')
+ const row=$('tasks').querySelector('details[data-quest-id="'+id+'"]')
+ if(row){row.open=true;row.scrollIntoView({block:'start'})}
+}
+root.addEventListener('click',e=>{
+ const b=e.target.closest('button[data-rp]')
+ if(!b)return
+ e.stopPropagation()
+ const [act,id,slug]=b.dataset.rp.split(':')
+ if(act==='farm'||act==='craft'||act==='ready')open(act)
+ else if(act==='close')close()
+ else if(act==='filter'){query='';filter=id;paint(true)}
+ else if(act==='reset'){checked.clear();paint(true)}
+ else if(act==='price')price(id)
+ else if(act==='editHeld'||act==='editStation')window.RaidLink.openEditor(act==='editHeld'?'held':'hideout',id)
+ else if(act==='task')task(id)
+ else if(act==='map'){
+  const previous=tab
+  close()
+  if(!window.raidNav?.showItem(id,slug))open(previous)
+ }else if(act==='area'||act==='exits'){
+  close()
+  if(mobile){
+   go('map')
+   if(act==='exits')$('mapExits').click()
+   else requestAnimationFrame(redraw)
+  }else if(act==='exits')document.querySelector('[data-page="exitPane"]')?.click()
+  else document.getElementById('posMap')?.click()
+ }else rootAction(act,id)
+})
+function notifyChanges(preserve=true){
+ cachedModel=null
+ if(typeof refreshPrices==="function")refreshPrices()
+ window.RaidWorth?.refreshNeeds?.()
+ paint(true,preserve)
+}
+let bookmark=null
+function showNeed(id){
+ if(!byItem.has(id))return
+ bookmark=root.open?{tab,scroll:view.scrollTop,query,filter,levelsOpen}:null
+ focused=id;tab='farm'
+ if(!root.open)root.showModal()
+ clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)paint()},3000)
+ paint(true)
+}
+function goBack(){
+ if(!root.open)return false
+ if(focused&&bookmark){
+  const b=bookmark;bookmark=null;focused='';tab=b.tab;query=b.query;filter=b.filter;levelsOpen=b.levelsOpen
+  paint(true);view.scrollTop=b.scroll;return true
+ }
+ return close()
+}
+function rootAction(act,id){
+ if(act==='levels'){levelsOpen=!levelsOpen;paint(true);return}
+ if(act==='return'){if(bookmark)goBack();else open('farm');return}
+ if(act==='single'){showNeed(id);return}
+ if(act==='recipe'&&recipeIndex.has(id)){
+  craftFilter='any';craftQuery='';plansOpen.add(id);open('craft')
+  view.querySelector('[data-recipe="'+id+'"]')?.scrollIntoView({block:'start'});return
+ }
+ if(act==='clear'){if(id==='Recipe')craftQuery='';else query='';paint(true);return}
+ if(act==='category'){craftFilter=id;craftQuery='';paint(true);return}
+ if(act==='follow'){follow=true;saveSetting('nepr.craft.usePc.v1',true);notifyChanges();return}
+ if(!['more','less','remove','default','empty'].includes(act))return
+ const changes=new Map(context().goals)
+ if(act==='empty'||act==='default'){
+  changes.clear()
+  if(act==='default')for(const t of defaults)changes.set(t.id,t.n)
+ }else{
+  if(!recipeIndex.has(id))return
+  const n=(changes.get(id)||0)+(act==='more'?1:-1)
+  if(n>99)return
+  if(n<=0||act==='remove')changes.delete(id);else changes.set(id,n)
+ }
+ if(!usePlans(changes)){root.querySelector('#rpArea').textContent='저장할 수 없어요. 기기 저장공간을 확인하세요.';return}
+ notifyChanges()
+}
+function searchNow(input){
+ if(input.id!=='mxFind'&&input.id!=='mxRecipe')return
+ const id=input.id,pos=input.selectionStart
+ if(id==='mxFind')query=input.value
+ else craftQuery=input.value
+ paint(true)
+ const next=view.querySelector('#'+id)
+ next?.focus({preventScroll:true});if(next)next.setSelectionRange(pos,pos)
+}
+view.addEventListener('input',e=>{if(!e.isComposing)searchNow(e.target)})
+view.addEventListener('compositionend',e=>{if(e.target.isConnected)searchNow(e.target)})
+view.addEventListener('toggle',e=>{
+ const d=e.target
+ if(!d?.isConnected||!d.dataset)return
+ if(d.dataset.formula){
+  if(d.open)plansOpen.add(d.dataset.formula);else plansOpen.delete(d.dataset.formula)
+ }
+ if(d.dataset.line&&d.open&&!d.querySelector('.mxMore')){
+  const ctx=context(),id=d.dataset.line
+  d.insertAdjacentHTML('beforeend',breakdown({...model(ctx).get(id),...candidates(id,ctx.slug)},ctx))
+ }
+},true)
+root.addEventListener('change',e=>{
+ const key=e.target.dataset.check
+ if(!key)return
+ if(e.target.checked)checked.add(key);else checked.delete(key)
+ updateChecks()
+})
+root.addEventListener('cancel',e=>{e.preventDefault();goBack()})
+root.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();goBack()}})
+window.addEventListener('eft-raid',e=>{if(e.detail?.active||e.detail?.phase==='loading'){checked.clear();paint(true)}})
+let lastInput=''
+function refresh(){
+ const key=mobile?JSON.stringify([s.held,s.hideout,s.crafts,s.quests?.map(q=>[q.id,q.objectiveIds]),!!online(),!!window.raidProgress?.(),window.RaidLink?.revision]):''
+ if(key!==lastInput){cachedModel=null;lastInput=key;window.RaidWorth?.refreshNeeds?.()}
+ paint()
+}
+// Inventory counts refer to a single shared pool. Alternatives, returnable
+// tools, slots and future quests do not create a new reservation.
+const useData=window.AppraisalCatalog||{}
+const handKey='nepr.local.submitted.v1'
+function handStore(){
+ return mobile?(window.RaidLink?.handKey?.()||''):handKey
+}
+function submitted(){
+ const key=handStore()
+ if(!key)return {}
+ const v=readSetting(key)
+ return v&&!Array.isArray(v)&&typeof v==='object'?v:{}
+}
+function delivered(o,ctx){
+ const n=ctx.handed?.[o.id]
+ return o.type==='giveItem'&&value(n)&&n<=o.c?n:0
+}
+function condition(o){
+ const raw=useData.conditions?.[o.id]
+ if(o.f===true)return true
+ if(raw)return typeof raw.fir==='boolean'?raw.fir:null
+ return ['giveItem','findItem','plantItem'].includes(o.type)&&o.f===false?false:null
+}
+let useIndex
+function indexUses(){
+ if(useIndex)return useIndex
+ const index=new Map()
+ function link(id,row){
+  if(!byItem.has(id))return
+  if(!index.has(id))index.set(id,[])
+  index.get(id).push(row)
+ }
+ const entries=mobile?Object.entries(appraisalTasks):DB.tasks.map(t=>[t.id,t])
+ for(const [qid,t] of entries){
+  const meta=useData.tasks?.[qid]||{}
+  for(const o of t.obj){
+   if(!o.ids?.length||o.type==='sellItem'||!['giveItem','findItem','mark','plantItem','useItem','buildWeapon'].includes(o.type))continue
+   const ids=[...new Set(o.ids)]
+   for(const id of ids)link(id,{kind:'q',qid,t,meta,o,ids})
+  }
+  const keys=new Set()
+  for(const group of t.keys||meta.keys||[])for(const id of group.keys||[]){
+   if(keys.has(id))continue
+   keys.add(id);link(id,{kind:'q',qid,t,meta,key:true,map:group.map})
+  }
+ }
+ for(const slot of useData.slots||[])link(slot.id,{kind:'slot',slot})
+ for(const [kind,rows] of [['c',recipes],['b',useData.barters||[]]]){
+  for(const recipe of rows){
+   for(const part of recipe.r)link(part.id,{kind,recipe,part})
+  }
+ }
+ useIndex=index
+ return index
+}
+const pieces=n=>num(n)+'개'
+const combine=xs=>xs.filter(Boolean).join(' · ')
+const useFlag=b=>b===true?'인레이드 필수':b===false?'인레이드 불필요':'인레이드 미확인'
+function unitsStatus(n){
+ const have=n.held
+ const stock=have==null?'보유 미확인':'보유 '+(n.scan?'최소 ':'')+pieces(have)
+ const found=have===0?0:n.heldFir
+ let deficit='',tone=''
+ if(n.total&&have!=null){
+  const short=Math.max(0,precise(n.total-have))
+  const firGap=n.fir&&found!=null?Math.max(0,n.fir-found):0
+  const missing=Math.max(short,firGap)
+  if(n.fir&&found==null){
+   deficit=short&&!n.scan?'최소 '+pieces(short)+' 부족':'인레이드 수량 확인'
+   tone='unknown'
+  }else if(missing){
+   deficit=(n.scan?'최대 ':'')+pieces(missing)+' 부족'+(firGap?' (인레이드 '+pieces(firGap)+')':'')
+   tone=n.scan?'unknown':'short'
+  }else if(n.uncertainRule){
+   deficit='수량 충족 · 조건 확인';tone='unknown'
+  }else{
+   deficit=n.partial?'확인분 충족':'수량 충족';tone='met'
+  }
+ }
+ return {stock,found,deficit,tone}
+}
+function collectUses(id,n,ctx){
+ const rows=[],active=new Map(ctx.active.map(t=>[t.id,t]))
+ const pending=mobile?new Map((ctx.progress?.quests||[]).map(r=>[r.id,r.objectiveIds||[]])):null
+ const byObj=new Map(n.refs.filter(x=>x.oid).map(x=>[x.oid,x]))
+ const left=(qid,oid)=>mobile?(!pending.has(qid)||pending.get(qid).includes(oid)):!store[oid]
+ function add(row){rows.push(row)}
+ const names=ids=>ids.slice(0,2).map(itemName).join(', ')+(ids.length>2?' 등':'')
+ for(const u of indexUses().get(id)||[]){
+  if(u.kind==='q'){
+   const {qid,t,meta,o,ids}=u
+   const on=mobile?pending.has(qid):questDesk.active(t)
+   const state=mobile?window.RaidLink?.questEdit?.(qid):store.questEdits?.[qid]
+   if(mobile?(state==='complete'||state==='ignore'):(questDesk.done(t)||!on&&(state==='off'||store.questEvents?.[qid]?.[0]===11)))continue
+   const title=meta.n||t.n||atlas.get(qid)?.name||active.get(qid)?.n||'임무명 미확인'
+   const who=combine([meta.tr||t.tr,meta.side,meta.l>1?'Lv.'+meta.l:''])
+   const base={kind:'q',title,rank:on?0:3,sub:0,act:'task:'+qid,state:on?'진행 중':mobile?'임무 참고':'추후 임무'}
+   if(u.key){
+    const area=mobile?ref.maps.find(m=>m.id===u.map)?.name:namesForArea(u.map)
+    add({...base,sub:2,raid:false,info:combine([who,area,'출입용 열쇠 · 제출 제외']),n:1,unit:'사용'})
+    continue
+   }
+   if(!left(qid,o.id))continue
+   // Finding and handing in the same item are separate objective events, not two reservations.
+   if(o.type==='findItem'&&t.obj.some(x=>x.type==='giveItem'&&x.c===o.c&&x.opt===o.opt&&x.ids?.length===ids.length&&ids.every(k=>x.ids.includes(k))&&condition(x)===condition(o)))continue
+   const cond=useData.conditions?.[o.id]||{},tag=o.tagLevel||cond.tag
+   const alt=o.type!=='buildWeapon'&&(ids.length>1||!!tag)
+   const action=objectiveLabel[o.type]||(o.type==='buildWeapon'?(o.baseItem===id?'개조 대상':'개조 부품'):'획득')
+   const location=['plantItem','mark','useItem','buildWeapon'].includes(o.type)?clean(o.text||atlas.get(qid)?.objectives.find(v=>v.id===o.id)?.text):''
+   const exact=byObj.get(o.id)
+   const done=on?delivered(o,ctx):0
+   const count=Math.max(0,(o.c||1)-done)
+   const altIds=alt?ids.filter(k=>k!==id):[]
+   const restriction=[tag?'인식표 Lv.'+tag+' 이상':'',cond.min?'내구도 '+cond.min+'% 이상':'',cond.max!=null&&cond.max<100?'내구도 '+cond.max+'% 이하':''].filter(Boolean)
+   const desc=combine([who,o.opt?'선택 목표':'',done?'':action,...restriction,
+    alt?(ids.length>1?num(ids.length)+'종 중 대체 가능':'조건 확인'):'',
+    done?'제출 '+num(done)+' / '+pieces(o.c):''])
+   add({...base,sub:alt?2:o.opt?3:1,raid:condition(o),info:desc,n:count,unit:alt?'전체 중 총':exact?'필요':done?'남은 수량':'목표',
+    exact:!!exact,edit:on&&!o.opt&&o.type==='giveItem'&&o.c>1?{oid:o.id,max:o.c,done}:null,
+    more:combine([location,altIds.length?'대체품 예시 · '+names(altIds):o.type==='buildWeapon'&&!location?'개조 조건은 임무에서 확인':''])})
+  }else if(u.kind==='slot'){
+   const v=u.slot,level=ctx.known.get(v.sid)
+   const capacity=Array.isArray(v.caps)?v.caps:[]
+   const gpu=id==='57347ca924597744596b4e71'
+   add({kind:'h',title:v.station,state:'가동용',rank:4,sub:0,raid:gpu?false:null,info:combine([
+    gpu?'그래픽 카드 장착 · 비트코인 채굴':'가동 슬롯에 장착',
+    capacity.length?'레벨별 최대 '+capacity.join('/')+'개':'',
+    level&&capacity[level-1]?'현재 Lv.'+level+' · 최대 '+pieces(capacity[level-1]):'']),note:'재료 합계 제외'})
+  }else{
+   const {recipe:r,part:p,kind}=u
+   const craft=kind==='c',times=craft?ctx.goals.get(r.id)||0:0
+   const tool=!!p.tool
+   const rest=r.r.filter(a=>a.id!==id).map(a=>itemName(a.id)+' ×'+num(a.c)+(a.tool?'(반환)':''))
+   add({kind,rank:times?2:craft?5:6,sub:tool?1:0,state:times?'제작 목표':craft?'제작법':'상인 교환',
+    title:itemName(r.out)+(r.n>1?' ×'+num(r.n):''),act:craft?'recipe:'+r.id:'',
+    info:combine([r.station+(r.level?' Lv.'+r.level:''),tool?'반환 도구':times?num(times)+'회 제작':'1회 기준',typeof p.f!=='boolean'?'일반 규칙':'',p.functional?'작동 상태':'',p.tagLevel?'인식표 Lv.'+p.tagLevel+' 이상':'']),
+    more:combine([r.unlock?'해금 · '+r.unlock:'',rest.length?'함께 필요 · '+rest.join(', '):'']),
+    n:precise(p.c*(tool?1:times||1)),unit:tool?'도구':times?'필요':'재료',raid:typeof p.f==='boolean'?p.f:false,exact:!!times&&!tool})
+  }
+ }
+ for(const a of [...n.refs.filter(a=>a.kind==='h'),...n.unknownRefs]){
+  const known=ctx.known.get(a.station)
+  const included=a.kind==='h'
+  add({kind:'h',rank:included?1:4,sub:a.level,title:a.title,info:included?'현재 Lv.'+known+' · '+(a.level===1?'최초 건설':'Lv.'+(a.level-1)+' → Lv.'+a.level+' 개선'):'시설 레벨 미확인 · 합계 제외',state:included?'은신처':'시설 참고',
+   n:a.n,unit:included?'필요':'단계별',raid:a.raid,exact:included})
+ }
+ rows.sort((a,b)=>a.rank-b.rank||Number(!!b.exact)-Number(!!a.exact)||a.sub-b.sub||Number(b.raid===true)-Number(a.raid===true))
+ // Reserve FIR first. Non-FIR stock can satisfy only unrestricted uses.
+ const {found}=unitsStatus(n)
+ let normal=n.held==null?null:Math.max(0,n.held-Math.min(n.held,n.fir,found??n.fir))
+ let raid=found
+ for(const row of rows){
+  if(!row.exact||row.raid==null||n.held==null)continue
+  if(row.raid&&raid==null||!row.raid&&n.fir&&found==null)continue
+  const take=Math.min(row.n,row.raid?raid:normal)
+  if(row.raid)raid=precise(raid-take);else normal=precise(normal-take)
+  row.allocated=take
+ }
+ return rows
+}
+function namesForArea(id){
+ const index=maps.findIndex(m=>m.id===id)
+ return index>=0?names[index]:''
+}
+function usageHTML(id,mode='normal',n=null,ctx=null){
+ if(!byItem.has(id))return ''
+ if(!ctx)ctx=liveModel().ctx
+ if(!n)n=need(id)
+ const list=collectUses(id,n,ctx),full=mode==='full'
+ if(!list.length)return '<div class="rwUses rwEmpty">미완료 임무·시설과 등록된 제작·교환에서 확인된 사용처 없음</div>'
+ const render=a=>{
+  const badge=useFlag(a.raid),style=a.raid===true?'need':a.raid===false?'free':'unknown'
+  let qty=a.n==null?'':a.unit+' '+pieces(a.n)
+  if(a.allocated!=null){
+   const gap=precise(a.n-a.allocated)
+   qty+=' · '+(n.scan?'최소 ':'')+'배정 '+pieces(a.allocated)+(gap?' · '+(n.scan?'최대 ':'')+pieces(gap)+' 부족':' · 충족')
+  }else if(a.exact&&a.raid&&n.held!=null&&n.heldFir==null&&n.held!==0)qty+=' · 인레이드 보유량 미확인'
+  const action=full&&a.act?btn(a.act,a.title+' ›','rpPlain'):'<span class="rwUseTitle">'+h(a.title)+'</span>'
+  const edit=full&&a.edit&&handStore()?'<label class="rwPaid">이미 제출 <input type="number" min="0" max="'+a.edit.max+'" inputmode="numeric" data-paid="'+a.edit.oid+'" value="'+a.edit.done+'"> / '+num(a.edit.max)+'개 · 이 기기에 저장</label>':''
+  return '<div class="rwUsage rwUse-'+a.kind+'"><div class="rwUseHead"><span class="rwUseType">'+h(a.state)+'</span>'+action+
+   '<span class="rwRule '+style+'">'+badge+'</span></div><span class="rwUseInfo">'+h(a.info)+'</span>'+
+   (qty?'<span class="rwUseQty">'+h(qty)+'</span>':'')+
+   (a.more?'<span class="rwCompanion">'+h(a.more)+'</span>':'')+edit+'</div>'
+ }
+ const limit=full?list.length:mode==='candidate'?2:Math.max(5,Math.min(9,list.filter(a=>a.exact).length))
+ const tail=list.length>limit?'<details class="rwOther"><summary>사용처 '+num(list.length-limit)+'곳 더 보기</summary>'+list.slice(limit).map(render).join('')+'</details>':''
+ return '<div class="rwUses" aria-label="사용처별 인레이드 조건"><div class="rwUseHeading">사용처 '+num(list.length)+'곳<span>진행 목표만 합산</span></div>'+
+ list.slice(0,limit).map(render).join('')+tail+
+ (full?'<div class="rwUseFoot">배정은 보유량 안에서 계산한 값입니다. 인레이드 필수 수량을 먼저 확보하고 퀘스트, 은신처, 제작 순으로 나눕니다. 제작 재료와 상인 교환은 일반 규칙 기준입니다. 장착·선택·참고용은 합계에서 제외합니다.</div>':'')+'</div>'
+}
+view.addEventListener('change',event=>{
+ const el=event.target,oid=el.dataset.paid
+ if(!idOK(oid))return
+ const ctx=context(),o=ctx.active.flatMap(t=>t.obj).find(x=>x.id===oid&&x.type==='giveItem')
+ const n=Number(el.value),key=handStore()
+ if(!o||!key||!value(n)||n>o.c){el.value=String(o?delivered(o,ctx):0);return}
+ const next={...ctx.handed}
+ if(n)next[oid]=n;else delete next[oid]
+ if(!saveSetting(key,next)){el.value=String(delivered(o,ctx));root.querySelector('#rpArea').textContent='제출 수량 저장 실패';return}
+ notifyChanges()
+})
+
+window.raidPlan=Object.freeze({usageHTML,unitsStatus,open,close,back:goBack,items,need,usages,showNeed,refresh,goals:()=>targetList(ownGoals)})
+})()

@@ -1,0 +1,325 @@
+// Keep only verified game progress on this device. Never persist the bridge, position or account.
+;(()=>{
+ 'use strict'
+ const cacheKey='nepr.raid.progress.v1'
+ const pref=(key,def='')=>{try{return localStorage.getItem(key)??def}catch{return def}}
+ const write=(key,value)=>{try{localStorage.setItem(key,value);return true}catch{return false}}
+ const catalog=new Set(ref.items.map(i=>i.id)),stationIndex=new Map(window.EFT_HIDEOUT.stations.map(h=>[h.id,h]))
+ const book=new Map(window.QuestAtlas.tasks.map(t=>[t.id,t]))
+ for(const [id,t] of Object.entries(window.AppraisalCatalog?.taskDelta||{})){
+  const meta=window.AppraisalCatalog.tasks[id]
+  book.set(id,{...book.get(id),id,name:meta.n,objectives:t.obj})
+ }
+ const int=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max
+ const arr=v=>Array.isArray(v)?v:[]
+ let saved=null,lastWrite=0,lastBody='',lastMinute=-1
+ function progress(v,updated){
+  if(!int(updated,1577836800000,Date.now()+300000)||!Array.isArray(v?.held)||!Array.isArray(v?.hideout))return null
+  const out={updated,held:[],hideout:[],quests:[]}
+  for(const [field,limit] of [['held',1600],['hideout',40]]){
+   const seen=new Set
+   for(const row of v[field].slice(0,limit)){
+    if(!row||seen.has(row.id))continue
+    const {id,source,at,level,count,fir}=row
+    if(source!=='manual'&&(source!=='scan'||!int(at,1577836800000,Date.now()+300000)))continue
+    const entry={id,source}
+   if(int(at,1577836800000,Date.now()+300000))entry.at=at
+    if(field==='held'){
+     if(!catalog.has(id)||!int(count,0,999999999)||source==='scan'&&!int(count,1,9999))continue
+     entry.count=count
+     if(int(fir,0,count))entry.fir=fir
+    }else{
+     const h=stationIndex.get(id)
+     if(!h||!(level===0&&source==='manual'||h.lv.some(l=>l.level===level)))continue
+     entry.level=level
+    }
+    seen.add(id);out[field].push(entry)
+   }
+  }
+  if(Array.isArray(v.crafts)){
+   const allowed=new Set(window.RaidRecipes.recipes.map(r=>r.id))
+   out.crafts=v.crafts.slice(0,300).filter(c=>allowed.has(c?.id)&&int(c.n,1,99)).map(c=>({id:c.id,n:c.n}))
+  }
+  for(const row of arr(v.quests).slice(0,512)){
+   const t=book.get(row?.id)
+   if(!t||!Array.isArray(row.objectiveIds))continue
+   const objectiveIds=t.objectives.filter(o=>o.id&&row.objectiveIds.includes(o.id)).map(o=>o.id)
+   out.quests.push({id:t.id,objectiveIds,...(int(row.at,1577836800000,Date.now()+300000)?{at:row.at}:{})})
+  }
+  return out
+ }
+ function offline(v){
+  return v&&{...v,offline:true,quests:v.quests.map(q=>({...q,name:book.get(q.id)?.name,area:'최근 PC 기록'}))}
+ }
+ function clearCache(){
+  saved=null;lastBody='';lastWrite=0;lastMinute=-1
+  try{localStorage.removeItem(cacheKey)}catch{}
+ }
+ const enabled=()=>pref('keepRaidProgress','1')==='1'
+ const mobileKey='nepr.raid.edits.v1',pairKey=mobileKey+'.paired',slotKey=pairKey+'.slot'
+ const groups={held:'보유품',hideout:'시설',quests:'임무'}
+ const states={active:'진행 중',complete:'완료',ignore:'제외'}
+ const empty=()=>({held:new Map,hideout:new Map,quests:new Map})
+ const validStamp=t=>int(t,1577836800000,Date.now()+300000)
+ const validLevel=(id,n)=>stationIndex.has(id)&&(n===0||stationIndex.get(id).lv.some(l=>l.level===n))
+ const storageKey=()=>paired?pairKey:mobileKey
+ const persistent=()=>!paired||enabled()
+ function readEdits(){
+  const out=empty()
+  if(!persistent())return out
+  try{
+   const raw=JSON.parse(pref(storageKey(),'null'))
+   if(!paired&&!raw){
+    const prev=JSON.parse(pref('nepr.material.levels.v1','{}'))
+    for(const [id,level] of Object.entries(prev))if(validLevel(id,level))out.hideout.set(id,{id,level})
+   }
+   for(const k of Object.keys(groups))for(const row of arr(raw?.[k]).slice(0,k==='held'?catalog.size:k==='quests'?book.size:stationIndex.size)){
+    if(!row)continue
+    const {id,count,fir,level,status,at}=row
+    if(!(k==='hideout'&&at==null)&&!validStamp(at))continue
+    if(k==='held'&&catalog.has(id)&&int(count,0,999999999)&&(fir===undefined||int(fir,0,count)))out.held.set(id,{id,count,fir,at})
+    if(k==='hideout'&&validLevel(id,level))out.hideout.set(id,{id,level,at})
+    if(k==='quests'&&book.has(id)&&typeof status==='string'&&Object.hasOwn(states,status))out.quests.set(id,{id,status,at})
+   }
+  }catch{}
+  return out
+ }
+ const editor=document.createElement('dialog')
+ editor.id='mobProgressEdit'
+ editor.setAttribute('aria-label','내 진행 정보 수정')
+ document.body.append(editor)
+ let edits=readEdits(),change=0,memo,kind='held',selected='',onlyEdits=false,pageSize=35,slot=pref(slotKey)
+ function resetEdits(){
+  editor.close()
+  edits=readEdits();change++;memo=null
+ }
+ function clear(){
+  clearCache()
+  slot=''
+  try{localStorage.removeItem(pairKey);localStorage.removeItem(pairKey+'.submitted');localStorage.removeItem(slotKey)}catch{}
+  resetEdits()
+ }
+ function connect(restore){
+  if(!restore||!enabled()){clear();return}
+  resetEdits()
+  try{const v=JSON.parse(pref(cacheKey));saved=offline(progress(v,v?.updated))}catch{clearCache()}
+ }
+ function receive(next){
+  if(!next?.online)return
+  const token=next.pve?.slot
+  if(typeof token==='string'&&/^[a-z0-9]{16}$/.test(token)&&token!==slot){
+   if(slot)clear()
+   slot=token
+   if(enabled())write(slotKey,slot)
+  }
+  const now=Date.now()
+  lastMinute=now
+  if(!enabled())return
+  const p=progress(next,now)
+  if(!p){clearCache();return}
+  const body=JSON.stringify([p.hideout,p.held,p.quests,p.crafts])
+  saved=offline(p)
+  if(lastBody!==body||now-lastWrite>30000){
+   if(write(cacheKey,JSON.stringify(p))){lastBody=body;lastWrite=now}
+  }
+ }
+ const base=()=>online()?s:paired&&enabled()?saved:null
+ // Never put a local correction into the bridge or the PC snapshot. Restore always
+ // resolves against the newest PC record, including one received during editing.
+ window.raidProgress=()=>{
+  const raw=base()
+  if(!edits.held.size&&!edits.hideout.size&&!edits.quests.size)return raw
+  if(memo&&memo.raw===raw)return memo.data
+  const data={...raw,mobileEdits:true,questIncomplete:!Array.isArray(raw?.quests)}
+  for(const k of Object.keys(groups)){
+   if(k==='quests'&&!Array.isArray(raw?.quests)&&!edits.quests.size)continue
+   const list=arr(raw?.[k]).filter(row=>!edits[k].has(row.id))
+   for(const row of edits[k].values()){
+    const {id,at}=row
+    if(k!=='quests')list.push({...row,local:true,source:'manual',name:stationIndex.get(id)?.n})
+    else if(row.status==='active'){
+     const task=book.get(id),pc=raw?.quests?.find(x=>x.id===id)
+     list.push({...pc,id,name:task.name,at,local:true,area:'휴대폰 직접 입력',
+       objectiveIds:pc?.objectiveIds??task.objectives.map(o=>o.id).filter(Boolean)})
+    }
+   }
+   data[k]=list
+  }
+  memo={raw,data};return data
+ }
+ const itemIndex=new Map(records.map(v=>[v.id,v]))
+ const nameOf=(k,id)=>k==='quests'?book.get(id)?.name:k==='held'?itemIndex.get(id)?.name:stationIndex.get(id)?.n
+ const showValue=(k,v)=>!v?'미확인':k==='held'?((v.source==='scan'?'최소 ':'')+v.count.toLocaleString('ko-KR')+'개 · FIR '+(v.fir??'미확인')):
+   k==='hideout'?v.level===0?'미건설':v.level==null?'미확인':'Lv.'+v.level:states[v.status]||'진행 중'
+ function origin(k,row){
+  if(!row||row.source==='unknown')return k==='quests'?'진행 임무에 없음 · 완료 여부 미확인':'PC 확인 기록 없음'
+  const label=k==='quests'?'PC 임무 목록 · 게임 로그 또는 직접 입력':row.source==='scan'?'PC 화면 인식':'PC 직접 입력'
+  const received=online()?lastMinute:saved?.updated
+  return label+(validStamp(row.at)?' · '+fmt(row.at):received?' · 수신 '+fmt(received):' · 시각 미확인')
+ }
+ function localTime(row){return '휴대폰 직접 입력 · '+(row.at?fmt(row.at):'시각 미확인')}
+ function storeEdit(row){
+  const before=edits[kind].get(selected)
+  if(row)edits[kind].set(selected,{...row,id:selected,at:Date.now()})
+  else edits[kind].delete(selected)
+  if(persistent()&&!write(storageKey(),JSON.stringify(Object.fromEntries(Object.keys(groups).map(k=>[k,[...edits[k].values()]]))))){
+   if(before)edits[kind].set(selected,before);else edits[kind].delete(selected)
+   $('mpeFeedback').textContent='저장 공간을 확인하세요. 기존 값을 유지했어요.'
+   return
+  }
+  change++;memo=null
+  window.raidPlan?.refresh()
+  render()
+  detail()
+  $('mpeFeedback').textContent=row?persistent()?'이 휴대폰에 저장했어요.':'PC 기록 저장이 꺼져 있어 이번 실행에만 적용해요.':'직접 입력을 해제했어요.'
+ }
+ const notes={
+  held:'PC는 창고 화면에서 읽은 최소 보유량이나 직접 입력한 수량을 보냅니다. FIR은 레이드에서 발견한 물품 수이며 보유량에 포함됩니다.',
+  hideout:'PC는 은신처 화면에서 확인한 시설별 레벨이나 직접 입력한 값을 보냅니다. 완료한 단계는 파밍 목록에서 빠집니다.',
+  quests:'PC는 PvE 수락·완료 기록과 직접 표시한 내용을 바탕으로 진행 임무만 보냅니다. 완료와 제외는 이 기기의 진행 목록과 필요 수량에서 빠집니다.'
+ }
+ function autoCard(k,pc){
+  return '<small>자동 · '+esc(origin(k,pc))+'</small><b>'+esc(showValue(k,pc))+'</b>'+
+   (k==='held'&&pc?.fir!=null?'<small>FIR은 PC에서 직접 확인한 수량입니다.</small>':'')
+ }
+ function detail(){
+  const id=selected,k=kind,manual=edits[k].get(id),pc=base()?.[k]?.find(r=>r.id===id),v=manual||pc
+  const t=k==='quests'?book.get(id):null
+  const input=(label,key,value)=>'<label>'+label+'<input id="mpe'+key+'" inputmode="numeric" maxlength="9" placeholder="미확인" value="'+esc(String(value??''))+'"></label>'
+  const choice=(value,opt)=>'<label>직접 입력<select id="mpeSelect">'+opt.map(([key,label])=>'<option value="'+key+'"'+(key===value?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'
+  let controls=k==='held'?'<div class="mpePair">'+input('전체 수량','Count',v?.count)+input('그중 FIR','Fir',v?.fir)+'</div>':
+   k==='hideout'?choice(v?.level??'',[['','레벨 선택'],[0,'미건설 · Lv.0'],...stationIndex.get(id).lv.map(l=>[l.level,'Lv.'+l.level])]):
+   choice(manual?.status??(pc?'active':''),[['','상태 선택'],...Object.entries(states)])
+  $('mpeSearch').hidden=true
+  $('mpeBody').innerHTML='<button class="mpeLink" data-mpe="back">‹ 목록</button><h3>'+esc(nameOf(k,id))+'</h3>'+
+   (t?.en?'<small>'+esc(t.en)+'</small>':'')+
+   '<div id="mpeAuto" class="mpeCard">'+autoCard(k,pc)+'</div>'+
+   (manual?'<div class="mpeCard user"><small>'+esc(localTime(manual))+'</small><b>'+esc(showValue(k,manual))+'</b></div>':'')+
+   controls+'<div id="mpeFeedback" role="status"></div><div class="mpePair"><button data-mpe="reset" '+(!manual?'disabled':'')+'>자동 복원</button><button class="mpeSave" data-mpe="save">저장</button></div>'+
+   '<p>'+notes[k]+'</p><small>입력값은 이 기기에만 적용돼요. 게임과 PC는 바뀌지 않습니다. '+(paired?(enabled()?'연결을 해제하거나 PC 기록 저장을 끄면 이 연결의 수정 내역도 지워져요.':'PC 기록 저장이 꺼져 있어 이번 실행에만 적용해요.'):'단독 기록은 PC 연결 중에는 적용되지 않아요.')+'</small>'
+  $('mpeBody').scrollTop=0
+ }
+ function listing(more=false){
+  const k=kind,raw=base(),auto=new Map(arr(raw?.[k]).map(x=>[x.id,x]))
+  const all=k==='held'?catalog:k==='hideout'?stationIndex.keys():book.keys()
+  const keys=new Set([...edits[k].keys(),...auto.keys(),...all])
+  const q=norm($('mpeQuery').value),rows=[]
+  for(const id of keys){
+   const local=edits[k].get(id),pc=auto.get(id),name=nameOf(k,id)
+   if(!name||onlyEdits&&!local)continue
+   if(q&&!(k==='held'?itemIndex.get(id).key:norm(name+' '+(book.get(id)?.en||''))).includes(q))continue
+   rows.push({id,local,pc,name})
+   if(rows.length>pageSize)break
+  }
+  $('mpeSearch').hidden=false
+  $('mpeOwn').setAttribute('aria-pressed',String(onlyEdits))
+  $('mpeOwn').textContent='내 수정 '+edits[k].size
+  const body=$('mpeBody'),top=more?body.scrollTop:0
+  body.innerHTML='<p>'+notes[k]+'</p>'+(
+   rows.slice(0,pageSize).map(({id,local,pc,name})=>'<button data-mpe-id="'+esc(id)+'" class="mpeRow"><b>'+esc(name)+'</b><span>'+esc(showValue(k,local||pc))+'</span><small>'+esc(local?localTime(local):origin(k,pc))+'</small></button>').join('')||'<p>표시할 항목이 없어요.</p>')+
+   (rows.length>pageSize?'<button data-mpe="more">더 보기</button>':'')
+  body.scrollTop=top
+ }
+ function choose(group,id){
+  kind=group;selected=id&&nameOf(group,id)?id:''
+  onlyEdits=false;pageSize=35;$('mpeQuery').value=''
+  for(const b of editor.querySelectorAll('[data-mpe-tab]'))b.setAttribute('aria-pressed',String(b.dataset.mpeTab===kind))
+  if(selected)detail();else listing()
+ }
+ editor.innerHTML='<div class="mpePair"><strong>진행 정보 수정</strong><button data-mpe="close" class="mpeLink">닫기</button></div>'+
+  '<div class="mpePair">'+Object.entries(groups).map(([k,name])=>'<button data-mpe-tab="'+k+'">'+name+'</button>').join('')+'</div>'+
+  '<div class="mpePair" id="mpeSearch"><input id="mpeQuery" type="search" placeholder="이름 검색" aria-label="이름 검색"><button id="mpeOwn" data-mpe="own"></button></div><div id="mpeBody"></div>'
+ $('mpeQuery').oninput=()=>{pageSize=35;listing()}
+ editor.onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b)return
+  const {mpe:a,mpeTab:k,mpeId:id}=b.dataset
+  if(k)choose(k)
+  if(id){selected=id;detail()}
+  if(a==='close')editor.close()
+  if(a==='own'){onlyEdits=!onlyEdits;pageSize=35;listing()}
+  if(a==='more'){pageSize+=35;listing(true)}
+  if(a==='back'){selected='';listing()}
+  if(a==='reset')storeEdit(null)
+  if(a==='save'){
+   const warn=t=>$('mpeFeedback').textContent=t
+   if(kind==='held'){
+    const n=$('mpeCount').value.trim(),f=$('mpeFir').value.trim()
+    if(!/^[0-9]{1,9}$/.test(n))return warn('전체 수량을 0 이상의 정수로 입력하세요.')
+    if(f&&(!/^[0-9]{1,9}$/.test(f)||Number(f)>Number(n)))return warn('FIR은 전체 수량 이하의 정수로 입력하거나 비워 두세요.')
+    storeEdit({count:Number(n),fir:f?Number(f):undefined})
+   }else{
+    const v=$('mpeSelect').value
+    if(!v)return warn('항목을 선택하세요.')
+    if(kind==='hideout'&&validLevel(selected,+v))storeEdit({level:+v})
+    if(kind==='quests'&&Object.hasOwn(states,v))storeEdit({status:v})
+   }
+  }
+ }
+ function openEditor(k='held',id){
+  choose(Object.hasOwn(groups,k)?k:'held',id)
+  if(!editor.open)editor.showModal()
+ }
+ function status(){
+  const time=online()?lastMinute:saved?.updated
+  const at=time>0?fmt(time):''
+  const text=online()?'PC 연결 · '+(at?'동기화 '+at:'수신 중'):at?'오프라인 · '+at+' 기록':paired?'PC 자료 대기':'PC 미연결'
+  const bar=$('raidSync')
+  if(editor.open&&selected){
+   // Keep typing and focus intact while the PC publishes a newer reading.
+   const content=autoCard(kind,base()?.[kind]?.find(x=>x.id===selected))
+   if($('mpeAuto').innerHTML!==content)$('mpeAuto').innerHTML=content
+  }
+  bar.textContent=text
+  bar.classList.toggle('stale',!online())
+  if($('settings').open||$('raidInfo').textContent!==text)$('raidInfo').textContent=text
+  window.raidPlan?.refresh?.()
+ }
+ window.RaidLink={clear,receive,connect,status,openEditor,questEdit:id=>edits.quests.get(id)?.status,handKey:()=>persistent()&&(!paired||slot)?storageKey()+'.submitted':'',get revision(){return change}}
+ for(const key of ['raidAutoFull','keepRaidProgress','raidAwake']){
+  const el=$(key)
+  el.checked=pref(key,key==='raidAwake'?'0':'1')==='1'
+  el.onchange=()=>{
+   if(!write(key,el.checked?'1':'0'))toast('기기에 설정을 저장하지 못했어요.')
+   if(key==='keepRaidProgress'){
+    if(!el.checked)clear();else if(online())receive(s)
+    render()
+   }
+   if(key==='raidAwake')wake()
+  }
+ }
+ let heldLock=null,requesting=false
+ const wants=()=>$('raidAwake').checked&&!document.hidden
+ const note=$('raidAwakeNote'),native=window.DeskNative
+ async function wake(){
+  if(typeof native?.keepAwake==='function'){
+   native.keepAwake(wants());note.textContent='가이드가 앞에 있는 동안에만 적용돼요.';return
+  }
+  if(!navigator.wakeLock?.request){
+   $('raidAwake').disabled=true;$('raidAwake').checked=false
+   note.textContent='이 기기에서는 화면 유지에 앱 본체 1.5.9 이상이 필요해요.';return
+  }
+  if(!wants()){
+   const old=heldLock;heldLock=null
+   if(old)await old.release().catch(()=>{})
+   return
+  }
+  if(requesting||heldLock)return
+  requesting=true
+  try{
+   const lock=await navigator.wakeLock.request('screen')
+   if(!wants()){await lock.release();return}
+   heldLock=lock
+   lock.addEventListener('release',()=>{if(heldLock===lock)heldLock=null},{once:true})
+   note.textContent='가이드가 앞에 있는 동안에만 적용돼요.'
+  }catch{note.textContent='기기가 화면 유지 요청을 거부했어요. 앱 본체 1.5.9에서 다시 시도하세요.'}
+  finally{requesting=false}
+ }
+ document.addEventListener('visibilitychange',wake)
+ window.addEventListener('pageshow',wake)
+ window.addEventListener('pagehide',()=>{if(heldLock)heldLock.release().catch(()=>{});native?.keepAwake?.(false)})
+ wake()
+ for(const el of document.querySelectorAll('[data-raid-open]')){
+  el.onclick=()=>el.dataset.raidOpen==='nav'?window.raidNav.open():window.raidPlan.open(el.dataset.raidOpen)
+ }
+})()
