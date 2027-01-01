@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1215">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';img-src 'self' data:;style-src 'self' 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>NeprTarkov</title><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="raid-plan.css"><link rel="stylesheet" href="raid-nav.css"><link rel="stylesheet" href="raid-worth.css"><link rel="stylesheet" href="raid-link.css"></head>
+<body>
+<header><button class="brand" data-go="map"><i data-i="scope"></i>NeprTarkov<sub>PvE</sub></button><button id="link" aria-haspopup="dialog"><b id="dot"></b><span id="connection">PC 등록</span></button><button id="settingsBtn" aria-label="설정" aria-haspopup="dialog" aria-controls="settings"><i data-i="gear"></i></button></header>
+<main>
+<div id="updateBar" hidden>
+<i data-i="update"></i>
+<div role="status"><strong id="updateBarTitle">가이드 업데이트</strong><small id="updateBarCopy">확인하면 모바일 데이터로도 변경 파일을 받아요.</small></div>
+<button id="updateBarCheck" aria-describedby="updateBarCopy">확인</button>
+<button id="updateBarClose" aria-label="업데이트 안내 닫기"><i data-i="close"></i></button>
+</div>
+<section id="map">
+<div class="mapStage">
+<div id="mapFullscreenBar" hidden>
+<button id="mapMenu" aria-controls="mapOptions" aria-expanded="false" aria-label="지도와 층, 필터"><i data-i="map"></i><span id="mapCaption"></span><i data-i="down"></i></button>
+<button id="mapRestore" aria-label="전체화면 나가기"><i data-i="close"></i>나가기</button>
+</div>
+<button id="mapScrim" aria-label="지도 설정 닫기" hidden></button>
+<div id="mapQuick" hidden><button data-go="prices"><i data-i="box"></i>시세</button><button data-go="tasks"><i data-i="tasks"></i>퀘스트</button><button id="mapExits"><i data-i="exit"></i>탈출구</button><button data-raid-open="farm" aria-label="파밍과 출격 준비">파밍</button><button data-raid-open="nav" aria-label="주변 목표와 탈출구">주변</button></div>
+<dialog id="mapSheet" aria-labelledby="mapSheetTitle"><div class="sheetTop"><strong id="mapSheetTitle"></strong><button id="mapSheetClose" aria-label="닫고 지도로 돌아가기"><i data-i="close"></i></button></div><div id="mapSheetBody"></div></dialog>
+<div class="mapHeading" id="mapOptions">
+<div class="titlebar"><div class="mapName"><select aria-label="지도 선택" id="maps"></select><strong id="place"></strong><i data-i="down"></i><small id="subtitle"></small></div><select id="floor" aria-label="지도 층"></select></div>
+<div id="intelLayers" role="group" aria-label="현재 층 지도 표시" hidden>
+<button data-intel="boss"><span>보스</span><small></small></button>
+<button data-intel="mine"><span>지뢰밭</span><small></small></button>
+<button data-intel="sniper"><span>저격 위험</span><small></small></button>
+<button data-intel="marksman"><span>저격 스캐브</span><small></small></button>
+<button data-intel="loot"><span>고가치</span><small></small></button>
+<button data-intel="docs"><span>배패</span><small></small></button>
+</div>
+<div id="mapFilters" hidden>
+<select id="lootPick" aria-label="고가치 아이템과 층 선택" hidden></select>
+<div id="docFilters" hidden><span>운타 S2</span><select id="docType" aria-label="배패 문서 종류"></select><select id="docFloor" aria-label="문서가 있는 층으로 이동" hidden></select></div>
+</div>
+<div id="extraLayers" hidden>
+<button id="intelExtra" aria-haspopup="dialog" hidden>고가치 지도<i data-i="next"></i></button>
+<button id="docExtra" aria-haspopup="dialog" hidden>배패 문서 지도<i data-i="next"></i></button>
+</div>
+</div>
+<div id="viewport">
+<div id="chart"><img alt="지역 지도" draggable="false" id="terrain"><canvas aria-hidden="true" id="intelMap" hidden></canvas><i id="intelRing" aria-hidden="true" hidden></i><div id="markers"></div></div>
+<div id="mapMsg"></div>
+<div id="position">위치 미조회</div>
+<button id="lens" hidden aria-label="부분 확대 배율 변경"><img alt="" id="magnified"><canvas aria-hidden="true" id="intelLens" hidden></canvas><i class="pointer"></i><b></b></button>
+<div class="tools"><button aria-label="지도 확대" id="plus">＋</button><button aria-label="지도 축소" id="minus">－</button><button aria-label="전체 지도" id="fit"><i data-i="fit"></i></button></div>
+<div id="legend"></div>
+</div>
+<div class="actionpair"><button class="primary" data-cmd="locate"><i data-i="scope"></i>내 위치</button><button id="scanPrice"><i data-i="scan"></i>가격 읽기</button><button id="mapExpand" aria-label="지도 전체화면"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg>전체화면</button></div>
+</div>
+<div class="mapAside"><div class="segments"><button id="questTab" class="on">진행 임무</button><button id="exitTab">탈출구</button><button data-raid-open="farm" aria-label="파밍과 출격 준비">파밍</button><button data-raid-open="nav" aria-label="주변 목표와 탈출구">주변</button><button id="lensZoom">확대 3×</button></div><div id="brief"></div>
+<aside id="intelDetail" aria-live="polite" aria-labelledby="intelTitle" hidden>
+<div class="intelActions"><button id="intelFocus"><i data-i="scope"></i>여기 확대</button><div id="docGroup" hidden><button id="docPrev" aria-label="이전 지점">‹</button><output id="docCount"></output><button id="docNext" aria-label="다음 지점">›</button></div><button id="intelClose" aria-label="지도 정보 닫기"><i data-i="close"></i></button></div>
+<div id="intelBody"><strong id="intelTitle"></strong><small id="intelNote"></small><div id="intelLines"></div></div>
+</aside></div>
+</section>
+<section id="tasks" class="page" hidden>
+<div class="eyebrow">QUEST LOG</div><h1>퀘스트</h1>
+<div class="topline"><h3>진행 중 <b id="qCount"></b></h3><button data-cmd="mission">PC 임무 탭 <i data-i="arrow"></i></button></div>
+<div id="active"></div>
+<h3>퀘스트 사전</h3><input id="qsearch" type="search" placeholder="퀘스트 · 목표 · 물건 · 지역 검색" aria-label="퀘스트 검색">
+<div id="qresults"></div><button id="moreQ" class="wide">더 보기</button></section>
+<section id="prices" class="page" hidden>
+<div class="watchChoice hoNav" role="group" aria-label="시세와 은신처"><button id="worthBtn" aria-pressed="true">아이템 시세</button><button id="hoBtn" aria-pressed="false"><i data-i="home"></i>은신처 재료</button></div>
+<div id="worthContainer">
+<button data-cmd="worth" class="wide primary"><i data-i="scan"></i>PC 커서 아래 아이템 읽기</button>
+<div id="worth"></div>
+<h3>아이템 검색</h3><input id="search" type="search" placeholder="한글 · 영어 · 약칭" aria-label="아이템 검색">
+<div id="priceList"></div>
+</div><div id="hoContainer" hidden>
+<input id="hoSearch" type="search" aria-label="시설 또는 재료 검색" placeholder="시설명 또는 재료 이름 검색">
+<div id="raidSync"></div><p id="hoStatus"></p>
+<div class="hoTop"><small id="hoCount"></small><button id="ho_next" aria-pressed="true">미완료 · 미확인</button><button id="ho_all" aria-pressed="false">전체</button></div>
+<details class="hoDisclaimer"><summary>보유량과 부족분 계산 기준</summary>PC에 직접 입력한 값이 먼저 적용돼요. 자동 인식량은 한 화면에서 확인한 최소 수량이에요. 판매하거나 사용했다면 PC에서 다시 확인하세요. 부족분은 시설과 단계별로 따로 계산하며 다른 시설의 재료는 차감하지 않아요.</details>
+<div id="hideout"></div></div>
+</section>
+<section id="rewards" class="page" hidden>
+<div class="eyebrow">REWARDS</div><h1>보상 센터</h1>
+<article id="phoneWatch" aria-labelledby="phoneTitle">
+<div class="rewardTitle"><i data-i="twitch"></i><h2 id="phoneTitle">드롭스 시청</h2><button id="priorityBadge" aria-haspopup="dialog" aria-controls="settings">시청 설정</button></div>
+<button id="watch" class="wide primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4L20 12L6 20Z"/></svg><span id="watchLabel">자동 시청 시작</span></button>
+<div id="pcDropSetting" data-state="unknown" role="status" aria-live="polite"><span id="pcDropLabel">PC 드롭스 자동 시청 확인 불가</span><small>설정 기준</small></div>
+<button id="mobileOnce" class="wide" hidden>이번만 모바일로 시청</button>
+<p id="watchFeedback" role="status" hidden></p>
+<p id="watchRoute" role="status"></p>
+<div class="topline"><small>휴대폰 네트워크</small><button id="phoneNetwork" aria-haspopup="dialog" aria-controls="settings">설정 확인</button></div>
+<div class="topline"><small>휴대폰 시청 대상</small><button id="phoneGames" aria-haspopup="dialog" aria-controls="settings">선택 확인</button></div>
+<details class="loginHelp" id="handoffHelp">
+<summary id="handoffSummary">PC와 휴대폰 자동 교대</summary>
+<p id="handoffIntro"></p>
+<p id="handoffPolicy">PC 등록을 유지한 채 단독 시청하려면 Android 앱 1.6.20 이상이 필요해요.</p>
+<p>휴대폰 시청을 종료하면 원래 자동 시청이 켜져 있던 PC가 다시 시청해요. 오늘 시청을 중지했거나 보상을 모두 받았다면 재개하지 않아요.</p>
+<p>LTE·5G에서는 위의 휴대폰 네트워크를 눌러 ‘모바일 데이터도 허용’을 선택하세요. 자동 교대 시 기존에 등록한 기기끼리 암호화한 제어 신호만 인터넷으로 중계해요.</p>
+</details>
+<div id="mobileOptions">
+<p>모바일 자동 시청에는 Twitch 아이디와 비밀번호가 필요해요.</p>
+<details class="loginHelp"><summary>Google로 가입했다면</summary>
+<p>Google 로그인은 휴대폰 브라우저에서만 사용할 수 있어요. 브라우저에서 로그인해도 NeprTarkov에는 연결되지 않아요.</p>
+<button id="googleBrowser" class="wide">브라우저에서 Twitch 로그인</button>
+<button id="browserBag" class="wide">브라우저에서 드롭스 보관함 열기</button>
+<p>NeprTarkov에서 자동 시청하려면 기존 Twitch 계정의 비밀번호로 로그인하세요. 비밀번호가 없다면 계정 복구를 이용하세요. Google 비밀번호는 입력하지 마세요.</p>
+<button id="recoverBrowser" class="wide">Twitch 계정 복구</button>
+</details>
+<label class="channelLabel" for="streamer">우선 시청할 채널 <small>선택 사항</small></label>
+<div class="channelField"><span aria-hidden="true">@</span><input id="streamer" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="done" placeholder="비워 두면 자동 선택" aria-describedby="channelError"></div>
+<div id="channelError" class="error" role="alert"></div>
+<label class="auto"><input type="checkbox" id="autoClaim" autocomplete="off"><span>타르코프 드롭스 자동 수령<small>시청 조건을 채운 무료 보상만 받아요.</small></span></label>
+<label class="auto"><input type="checkbox" id="backgroundWatch" autocomplete="off" checked><span>화면을 꺼도 계속 시청<small>연결이 끊기면 알리고 인터넷이 돌아오면 다시 시작해요.</small></span></label>
+</div>
+<button id="phoneInventory" class="wide"><i data-i="gift"></i>내 드롭스 보관함</button>
+<p class="watchNote"><span id="phoneNetworkNote"></span> 알림을 허용하고 ‘시청 중’을 확인한 뒤 화면을 끄세요. 알림의 ‘종료’로 멈출 수 있어요.</p>
+<p class="watchNote" id="phoneNoticeHint"></p>
+<details class="watchHelp"><summary>드롭스 확인 주기와 수령 방법</summary>
+<p>시청 화면 상단에 표시된 간격으로 보관함을 확인해요. 앱 1.5.4부터 기본은 30분이에요. 이전 앱은 상단에서 30분을 선택하세요. 모두 받으면 한국 시간 자정까지 쉬어요.</p>
+<p>비공식 기능이에요. Twitch는 자동 접근을 제한할 수 있어요. <span id="watchAccountHint">PC 자동 수령과 함께 사용하지 마세요.</span></p>
+<p>자동 수령을 끄면 보관함에서 직접 받으세요. 채널과 자동 수령 설정은 이 기기에 저장돼요.</p>
+</details>
+<div id="phoneStatus" role="status" hidden>
+<div class="topline"><b>최근 확인</b><small id="phoneUpdated"></small></div>
+<p id="phoneMessage"></p>
+<div class="topline" style="flex-wrap:wrap;gap:4px 12px"><span id="phoneProgressText" class="green"></span><span id="phoneReceived"></span></div>
+<progress id="phoneProgress" max="100" aria-label="최근 드롭스 진행률"></progress>
+</div>
+</article>
+<div class="topline" id="desktopRewards"><h3><i data-i="pc"></i>PC 연동 보상</h3><button id="rewardSetup">연결 설정 <i data-i="settings"></i></button></div>
+<div id="rewardConnection"></div>
+<article>
+<div class="rewardTitle"><i data-i="twitch"></i><h2>PC 트위치 드롭스</h2></div><div id="dropStatus"></div>
+<div class="row"><button id="inventory">진행 확인</button><button id="claim" class="primary">보상 수령</button></div>
+<p>설정에서 PC 자동 시청과 수령을 관리할 수 있어요. 같은 Twitch 계정은 한 기기에서만 시청하세요.</p>
+</article>
+<article><div class="rewardTitle"><i data-i="ticket"></i><h2>리딤코드</h2></div>
+<p>PC에 로그인한 타르코프 계정으로 무료 보상 코드를 등록합니다.</p>
+<div class="codeRow"><input type="text" id="code" placeholder="코드 입력" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" aria-label="무료 리딤코드"><button id="redeem" class="primary">등록</button></div>
+<div id="promoStatus"></div>
+<button class="wide plain" id="promoWeb">휴대폰에서 공식 등록 페이지 열기 <i data-i="arrow"></i></button></article>
+<h3>리딤코드 기록</h3><div id="history"></div><p>웹 등록 후 게임 내 메시지에서 지급 여부를 확인하세요.</p>
+<details><summary>Twitch 외부 링크</summary><div class="row links"><button id="stream">참여 방송 <i data-i="arrow"></i></button><button id="twitch">내 인벤토리 <i data-i="arrow"></i></button></div></details>
+</section>
+<section id="remote" class="page" hidden><div class="eyebrow">PC CONTROL</div><h1>PC 조작</h1>
+<div id="deskStatus"></div><div id="buttons"></div>
+<h3>수신 상태</h3><div id="message" class="info"></div><button id="config" class="wide"><i data-i="settings"></i>기기 연결 설정</button>
+<p>위치는 마지막 게임 캡처 좌표를 기준으로 표시합니다. 자동 추적은 지원하지 않습니다.</p>
+<p>지도 · Shebuka / Tarkov.dev 커뮤니티<br>층별 SVG 수정 · CC BY-NC-SA 4.0<br>아이템·퀘스트·은신처 · Tarkov.dev PvE <span id="stamp"></span></p></section></main>
+<nav><button data-go="map" class="on"><i data-i="map"></i>지도</button><button data-go="tasks"><i data-i="tasks"></i>퀘스트</button><button data-go="prices"><i data-i="box"></i>시세</button><button data-go="rewards"><i data-i="gift"></i>보상</button><button data-go="remote"><i data-i="pc"></i>PC 조작</button></nav>
+<dialog id="targetViewer" aria-labelledby="targetTitle">
+<div class="qViewerBar"><span id="targetTitle"></span><button aria-label="닫기" id="targetClose"><i data-i="close"></i></button></div>
+<div id="targetFrame"></div>
+<div class="qViewerCopy"><strong id="targetCaption"></strong><small id="targetCredit"></small></div>
+<div class="qPager"><button id="targetPrev" aria-label="이전 이미지">‹</button><span id="targetCount"></span><button id="targetNext" aria-label="다음 이미지">›</button></div>
+</dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+<div class="settingsBar"><h1 id="settingsTitle">설정</h1><button id="settingsClose" aria-label="설정 닫기" autofocus><i data-i="close"></i></button></div>
+<div class="settingsBody" id="settingsBodyScroll">
+<div id="settingsUpdates"><p id="settingsNoUpdates" hidden>이 앱에서는 콘텐츠 업데이트를 확인할 수 없어요.</p></div>
+<button id="settingsWhatsNew" aria-haspopup="dialog" aria-controls="whatsNew" hidden><i data-i="tasks"></i>업데이트 기록<i data-i="next"></i></button>
+<small id="settingsAppVersion" hidden></small>
+<button id="settingsApk" class="wide primary" aria-haspopup="dialog" aria-controls="apkPrompt" hidden></button>
+<div class="settingsHeading" id="watchHeading"><h2 id="watchHeadingTitle">Twitch 시청 우선순위</h2><button id="settingsPhoneStart">보상 열기 <i data-i="next"></i></button></div>
+<div class="watchChoice" role="group" aria-labelledby="watchHeadingTitle" aria-describedby="priorityHint">
+<button id="preferMobile" aria-pressed="false">모바일 우선</button>
+<button id="preferPC" aria-pressed="false"><i data-i="pc"></i>PC 우선</button>
+</div>
+<p id="priorityHint"></p>
+<p id="settingsHandoff"></p>
+<h2>계정과 연결</h2>
+<button type="button" class="wide" id="pveMobile">PvE 캐릭터 정보 · 직접 수정</button>
+<div class="settingsGroup">
+<button class="settingsAccount" id="settingsTwitch"><i data-i="twitch"></i><span><b>Twitch</b><small id="settingsTwitchStatus">앱에서 로그인 확인</small></span><strong>보관함</strong><i data-i="next"></i></button>
+<button class="settingsAccount" id="settingsBsg"><i data-i="scope"></i><span><b>BSG 계정</b><small>공식 사이트에서 로그인 확인</small></span><strong>등록 페이지</strong><i data-i="arrow"></i></button>
+<button class="settingsAccount" id="settingsPair" aria-haspopup="dialog"><i data-i="pc"></i><span><b>PC 가이드</b><small id="settingsPairStatus">PC 미연결</small></span><strong id="settingsPairAction">연결</strong><i data-i="next"></i></button>
+</div>
+<details class="settingsHelp"><summary>Twitch와 BSG 계정 연동 확인 방법</summary>
+<p>위의 보관함에서 타르코프 보상을 열어 계정 연결 안내를 확인하세요. BSG 계정은 공식 사이트의 프로필에서 확인할 수 있어요.</p>
+<p>앱은 계정명과 로그인 상태를 직접 확인할 수 없어요. 휴대폰 앱과 브라우저, PC는 각각 로그인해야 해요.</p></details>
+<h2>레이드 가이드</h2><div class="settingsGroup"><p id="raidInfo"></p><label class="settingsSwitch"><span>레이드 때 지도 자동 전체화면</span><input type="checkbox" role="switch" autocomplete="off" id="raidAutoFull"></label><label class="settingsSwitch"><span>오프라인용 PC 진행 기록 보관</span><input type="checkbox" role="switch" autocomplete="off" id="keepRaidProgress"></label><label class="settingsSwitch"><span>가이드 화면 켜 두기</span><input type="checkbox" role="switch" autocomplete="off" id="raidAwake"></label><p id="raidAwakeNote">가이드가 앞에 있는 동안에만 적용돼요.</p></div><h2>휴대폰</h2>
+<div class="settingsGroup">
+<label class="settingsSwitch"><span>드롭스 자동 수령</span><input type="checkbox" role="switch" autocomplete="off" id="settingsAutoClaim"></label>
+<label class="settingsSwitch"><span>화면을 꺼도 계속 시청</span><input type="checkbox" role="switch" autocomplete="off" id="settingsBackground"></label>
+</div>
+<p id="settingsPhoneHint">다음에 휴대폰에서 시청을 시작할 때 적용돼요.</p>
+<h2 id="dropsNetworkTitle">드롭스 네트워크</h2>
+<div class="watchChoice" role="group" aria-labelledby="dropsNetworkTitle" aria-describedby="dropsNetworkHint dropsNetworkStatus">
+<button id="dropsWifiOnly" aria-pressed="false" disabled>Wi-Fi에서만</button>
+<button id="dropsMobile" aria-pressed="false" disabled>모바일 데이터도 허용</button>
+</div>
+<p id="dropsNetworkHint">휴대폰의 드롭스 자동 시청·수령과 앱 내 Twitch 보관함에만 적용돼요. PC와 외부 브라우저에는 영향을 주지 않아요.</p>
+<p id="dropsNetworkStatus" role="status"></p>
+<h2 id="dropsGamesTitle">드롭스 시청 대상</h2>
+<div class="settingsGroup" role="group" aria-labelledby="dropsGamesTitle" aria-describedby="dropsGamesHint">
+<label class="auto"><input type="checkbox" id="dropsBase" autocomplete="off" disabled>타르코프 본편</label>
+<label class="auto"><input type="checkbox" id="dropsArena" autocomplete="off" disabled>아레나</label>
+</div>
+<p id="dropsGamesHint" role="status"></p>
+<h2>연결된 PC</h2>
+<div class="settingsGroup">
+<label class="settingsSwitch"><span>드롭스 자동 시청·수령</span><input type="checkbox" role="switch" autocomplete="off" id="settingsPcDrops" aria-describedby="settingsPcStatus" disabled></label>
+<label class="settingsSwitch"><span>무료 리딤코드 자동 등록</span><input type="checkbox" role="switch" autocomplete="off" id="settingsPcPromo" aria-describedby="settingsPcStatus" disabled></label>
+</div>
+<p id="settingsPcStatus" role="status">PC를 연결하면 자동 수령을 설정할 수 있어요.</p>
+<p id="settingsFeedback" role="status"></p>
+
+</div></dialog>
+<dialog id="pairing" aria-labelledby="pairTitle">
+<div class="hero"><button id="close" aria-label="닫기"><i data-i="close"></i></button><div class="badge"><i data-i="scope"></i></div></div>
+<div class="dcontent"><div class="eyebrow">TARKOV &nbsp; / &nbsp; PvE</div><h1 id="pairTitle">NeprTarkov</h1>
+<div id="phoneEntry"><p>휴대폰만으로 트위치 드롭스를 시청하고 보상을 받을 수 있어요.</p>
+<button id="openPhoneDrops" class="primary wide"><i data-i="twitch"></i>PC 없이 드롭스 시작하기</button>
+<h3>PC 가이드 연결</h3></div>
+<div id="pairedPcCheck" hidden>
+<p id="pcProbeState" role="status"></p>
+<small id="pcLastReply"></small>
+<button class="primary wide" id="retryPc" type="button">PC 연결 다시 확인</button>
+<p id="pcLinkScope"></p>
+<h3>PC 새로 등록</h3>
+</div>
+<p id="hint"></p>
+<div id="pairCodeBox" hidden>
+<label for="pairCode">임시코드 2자리 <small>10분 안에 한 번만 사용</small></label>
+<div class="pairCodeRow">
+<input id="pairCode" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" pattern="[0-9]{2}" maxlength="20" placeholder="00" enterkeyhint="go" aria-describedby="pairCodeGuide pairError">
+<button id="pairCodeSubmit" class="primary">연결</button></div>
+<small id="pairCodeGuide">한 번이라도 틀리면 PC에서 새 코드를 만드세요.<br>PC 주소와 인증서 지문은 두 화면을 눈으로 비교해 같을 때만 승인하세요. 다음부터는 자동으로 연결돼요.</small>
+<details id="pairHostMore"><summary>PC를 찾을 수 없다면</summary>
+<label for="pairHost">PC의 내부 IP 주소 <small>선택 사항</small></label>
+<input id="pairHost" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="15" placeholder="예) 192.168.0.10" enterkeyhint="go" aria-describedby="pairError">
+</details>
+</div>
+<small id="pairCodeLegacy" hidden>임시코드로 연결하려면 새 APK를 한 번 설치하세요. 지금은 QR 코드나 연결 문자열을 사용할 수 있어요.</small>
+<div id="pairError" role="alert"></div>
+<button class="primary wide" id="scan"><i data-i="qr"></i>QR 코드 스캔</button>
+<details id="manual"><summary>연결 정보 직접 입력</summary>
+<input id="qr" type="password" maxlength="180" autocomplete="off" spellcheck="false" placeholder="PC 연결 문자열 붙여넣기" aria-label="PC 연결 문자열">
+<button class="wide" id="connect">이 PC에 연결</button></details>
+<button id="forget" class="wide danger" hidden>이 휴대폰에서 연결 해제</button>
+<button id="later" class="wide plain">연결 없이 지도와 시세 보기</button>
+<div id="contentUpdates" hidden>
+<div class="updateLine">
+<div><strong>가이드 업데이트</strong> <span id="contentVersion"></span>
+<p role="status" id="updateMessage"></p></div>
+<button id="checkUpdates" aria-label="가이드 업데이트 확인">확인</button>
+</div>
+<small id="updateTime" hidden></small>
+<small id="updateHint">Wi-Fi 등 비종량제 연결에서 자동 확인해요. ‘확인’을 누르면 모바일 데이터로도 변경 파일을 받아요.</small>
+<button id="applyUpdates" class="wide primary" hidden>지금 적용</button>
+</div>
+</div></dialog>
+<dialog id="confirm"><div class="dcontent"><h2 id="prompt"></h2><p id="desc"></p><div class="row"><button id="cancel">취소</button><button id="yes" class="primary">확인</button></div></div></dialog>
+<dialog id="apkPrompt" aria-labelledby="apkTitle" aria-describedby="apkVersions apkCopy">
+<div class="dcontent">
+<div class="updateKicker"><i data-i="update"></i>NeprTarkov · Android</div>
+<h2 id="apkTitle">앱 본체 업데이트가 필요해요</h2>
+<div id="apkVersions"><span id="apkFrom"></span><span id="apkTo"></span></div>
+<p id="apkCopy"></p>
+<div id="apkAddress"><input id="apkLink" readonly spellcheck="false" aria-label="GitHub APK 다운로드 주소"><button id="apkCopyLink">주소 복사</button></div>
+<small id="apkStatus" role="status"></small>
+<div id="apkActions"><button id="apkLater" autofocus>나중에</button><button class="primary" id="apkNow">GitHub에서 다운로드</button></div>
+</div></dialog>
+<dialog id="updatePrompt" aria-labelledby="updateTitle" aria-describedby="updateVersions updateCopy">
+<div class="dcontent">
+<div class="updateKicker"><i data-i="update"></i>NeprTarkov</div>
+<h2 id="updateTitle">새 업데이트가 준비됐어요</h2>
+<div id="updateVersions"><span id="updateFrom"></span><span id="updateTo"></span></div>
+<p id="updateCopy">지금 적용하면 앱 화면이 다시 열려요.<br>‘나중에’를 누르면 다음 실행 때 적용돼요.</p>
+<div id="updateActions"><button id="updateLater" autofocus>나중에</button><button class="primary" id="updateNow">지금 적용</button></div>
+</div></dialog>
+<dialog id="whatsNew" aria-labelledby="whatsNewTitle" aria-describedby="whatsNewVersion">
+<div class="dcontent">
+<div class="updateKicker"><i data-i="scope"></i>NeprTarkov<span id="whatsNewVersion"></span></div>
+<h2 id="whatsNewTitle">이번 버전에서 바뀐 점</h2>
+<div id="noteScroll" tabindex="0" role="region" aria-labelledby="whatsNewTitle">
+<ul id="whatsNewList"></ul>
+<section id="pastVersions" aria-label="이전 버전 변경 사항" hidden></section>
+</div>
+<button id="whatsNewDone" class="wide primary" autofocus>확인</button>
+</div></dialog>
+<aside id="toast" hidden role="status"></aside>
+<script src="reference.js"></script><script src="ammo-data.js"></script><script src="quest-atlas.js"></script><script src="main.js"></script>
+<script src="intel-spawns.js"></script><script src="intel-loot.js"></script><script src="intel-geo.js"></script><script src="intel-docs.js"></script><script src="intel-zones.js"></script><script src="intel-core.js"></script><script src="intel-mobile.js"></script>
+<script src="map.js"></script><script src="mini-map.js"></script><script src="intel-extra.js"></script><script src="quest-data.js"></script><script src="quest-kit.js"></script><script src="quest-ui.js"></script><script src="hideout-data.js"></script><script src="hideout.js"></script><script src="raid-spots.js"></script><script src="raid-recipes.js"></script><script src="raid-plan.js"></script><script src="raid-nav.js"></script><script src="raid-worth.js"></script><script src="raid-link.js"></script><script src="sync.js"></script>
+<script src="pve.js"></script>
+</body></html>
