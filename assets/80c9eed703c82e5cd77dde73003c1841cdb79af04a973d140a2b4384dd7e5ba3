@@ -1,0 +1,952 @@
+// Evaluate the actual Twitch media element. Never infer playback from a service or a timer.
+(() => {
+  'use strict';
+  if (typeof window.pocketStream === 'function') return;
+
+  const official = url => url.origin === 'https://www.twitch.tv' || url.origin === 'https://m.twitch.tv';
+  const path = url => official(url) ? url.pathname.replace(/\/+$/, '').toLowerCase() : '';
+  // KST boundaries, exclusive end. Jan 11 is only a buffer for a still-live
+  // final Arena round. The calendar never proves a free campaign is running.
+  const BASE='/directory/category/escape-from-tarkov';
+  const ARENA=BASE+'-arena';
+  const START=Date.UTC(2026,11,27,15),CUT=Date.UTC(2027,0,5,15),END=Date.UTC(2027,0,11,15);
+  const currentGame=now=>now<START||now>=END?'':now<CUT?BASE:ARENA;
+  // The five additional Jan 1 drops name these channels, independent of
+  // the general DropsEnabled tag. Only their campaign remains from noon KST.
+  const partners=['huntpremier','battlestategames'];
+  const jan1=Date.UTC(2026,11,31,15);
+  const partnerSlot=now=>now<jan1||now>=jan1+86400000?0:now<jan1+43200000?1:2;
+  function isGame(route,game){
+    if(route===game)return true;
+    return game===BASE ? route==='/directory/game/escape%20from%20tarkov' :
+      /^\/directory\/game\/escape%20from%20tarkov(?:%3a|:)%20arena$/.test(route);
+  }
+  const RESERVED = new Set(('about activate bits browse channel channels clip clips collections creator dashboard directory downloads drops embed events following friends gifts inventory jobs login logout messages moderator p partners popout prime products search settings signup store subscriptions teams turbo video videos wallet watch').split(' '));
+  function slug(url) {
+    const name = path(url).match(/^\/([a-z0-9_]{1,25})$/)?.[1];
+    return name && !RESERVED.has(name) ? name : '';
+  }
+
+  const OTHER = 'aside,nav,[role="complementary"],[role="navigation"],#side-nav,#live-page-chat,.chat-room,[data-a-target*="chat" i],[data-a-target="side-nav"],[data-a-target*="recommend" i],[data-test-selector*="recommend" i]';
+  const CARD = 'article,[data-a-target="tw-tower-card"],[data-target="directory-game__card_container"],[data-a-target="preview-card"],.preview-card,.tw-tower-card';
+  const PREVIEW = CARD + ',[data-a-target^="preview-card"],.video-preview,[data-a-target="clips-player"],[data-a-target="mini-player"],.video-player--mini';
+  const GAME_LINK = 'a[href*="/directory/category/" i],a[href*="/directory/game/" i]';
+  const TAG = 'a[href*="/directory/all/tags/" i],button[data-a-target*="tag"],[data-test-selector*="tag"],[data-a-target="tw-tag"],.tw-tag,.tw-tag__text,button[aria-label*="DropsEnabled" i]';
+  const LIVE = '[data-a-target="live-indicator"],[data-a-target="preview-card-live-indicator"],[data-a-target="animated-channel-viewers-count"],[data-a-target="preview-card-viewers"],[data-test-selector="live-indicator"],.tw-channel-status-text-indicator--live,.live-time';
+  const OFFLINE = '[data-a-target="offline-channel"],[data-a-target="offline-indicator"],[data-a-target="offline-player"],[data-test-selector="offline-channel"],.channel-status-info--offline,.tw-channel-status-text-indicator--offline';
+  const INFO = '#live-channel-stream-information,[data-a-target="stream-info"],[data-test-selector="stream-info"],[data-a-target="channel-info"],[data-test-selector="channel-info"],.channel-info-content,[data-target="channel-info-content"]';
+  const PLAYER = '[data-a-target="video-player"],[data-test-selector="video-player__container"],#channel-player,.video-player,.video-player__container,.persistent-player';
+  const AD = '[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"],[data-test-selector="ad-banner-default-text"],[data-a-target="ad-countdown"],.ad-showing';
+  const ERROR = '[data-a-target="player-overlay-error"],[data-a-target="content-overlay-error"],[data-a-target="player-error-message"],[data-a-target="player-error"],[data-test-selector="player-error-message"],.player-error-message';
+  const CONTENT = '#channel-player-gate,[data-a-target="channel-player-gate"],[data-a-target*="gate-overlay"],[data-a-target="player-overlay-mature"]';
+  const CAPTCHA = 'iframe[src*="captcha" i],[data-a-target*="captcha" i]';
+  const CONSENT = '[data-a-target="consent-banner"],[data-a-target*="cookie-consent" i]';
+  const DIALOG = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
+  const LOGIN = '[data-a-target="player-overlay-login"],[data-a-target="login-overlay"],[data-a-target="login-button"],[data-test-selector="login-button"]';
+
+  function shown(el) {
+    if (el.closest('[hidden],[inert],[aria-hidden=true]') || !el.getClientRects().length) return false;
+    if (el.checkVisibility) return el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true});
+    for (let node = el; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.visibility !== 'visible' || css.opacity === '0') return false;
+    }
+    return true;
+  }
+  const all = (root, selector) => root ? [...root.querySelectorAll(selector)].filter(el => !el.closest(OTHER) && shown(el)) : [];
+  const first = (root, selector) => all(root, selector)[0];
+  const active = (root, selector) => all(root, selector).find(el => !el.closest(PREVIEW));
+  const present = selector => [...document.querySelectorAll(selector)].some(shown);
+  const label = el => (el.getAttribute('aria-label') || el.innerText || '').trim();
+  const isDrops = tag => {
+    const link = tag.closest('a[href]');
+    if (link) return path(link) === '/directory/all/tags/dropsenabled';
+    return [label(tag), tag.innerText].some(value =>
+      /^(?:(?:태그|tag)[,:]?\s*)?(?:drops\s*enabled|드롭스?\s*활성화(?:됨)?)$/i.test(value?.trim()));
+  };
+  function status(root, live) {
+    const match = live ? /^(?:live|생방송|방송 중)$/i : /^(?:offline|오프라인)$/i;
+    const suffix = live ? /\s(?:is live|생방송|방송 중)$/i : /\s(?:is offline|오프라인)$/i;
+    return first(root, live ? LIVE : OFFLINE) ||
+      all(root, '[role="status"],[data-a-target*="indicator"],.tw-channel-status-text-indicator,span').some(el => match.test(label(el))) ||
+      all(root, 'a[aria-label]').some(el => suffix.test(label(el)));
+  }
+  const main = () => first(document, 'main,[role="main"]') || document.body;
+
+  // A WebView can leave chat, toolbar tips and even off-screen panels mounted.
+  // Only classify a generic dialog as an obstruction when it is actually modal
+  // or covers the player. Never dismiss a notice or synthesize consent.
+  function inView(node) {
+    if(!shown(node))return false;
+    const r=node.getBoundingClientRect();
+    return Math.min(innerWidth,r.right)>Math.max(0,r.left) &&
+           Math.min(innerHeight,r.bottom)>Math.max(0,r.top);
+  }
+  const visibleMatch = q => [...document.querySelectorAll(q)].some(inView);
+  // A small tooltip at the centre must not be mistaken for a full-screen wall.
+  function fronts(video) {
+    const r=video.getBoundingClientRect();
+    const x=Math.max(0,r.left),y=Math.max(0,r.top);
+    const w=Math.min(innerWidth,r.right)-x,h=Math.min(innerHeight,r.bottom)-y;
+    if(w<64||h<36)return [];
+    return [[.5,.5],[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([a,b])=>
+      document.elementsFromPoint(x+w*a,y+h*b).find(shown));
+  }
+  const coversMostSamples=(v,n)=>fronts(v).filter(e=>e&&n.contains(e)).length>=3;
+  // The interstitial needs the viewer's own decision. The smaller label
+  // that remains on a playing stream after that decision is not a prompt.
+  const RATING_TEXT=/특정\s*시청자를\s*대상|성인\s*등급\s*게임|시청하기에\s*적합하지|intended for (?:certain|mature) audiences|mature[- ]rated games?|game rated mature/i;
+  const START_WATCHING=/^(?:시청\s*시작(?:하기)?|start watching)$/i;
+  const GO_HOME=/^(?:홈으로\s*이동|go home)$/i;
+  function ratingPrompt(){
+    const controls='button,[role="button"],a,[role="link"]';
+    const skip=outside+','+OTHER;
+    for(const start of document.querySelectorAll(controls)){
+      if(start.closest(skip)||!START_WATCHING.test(choiceName(start))||!inView(start))continue;
+      for(let box=start.parentElement;box&&!box.matches('main,[role="main"],body,html');box=box.parentElement){
+        const text=(box.innerText||'').replace(/\s+/g,' ');
+        if(text.length>1800)break;
+        if(RATING_TEXT.test(text)&&[...box.querySelectorAll(controls)].some(e=>
+          !e.closest(skip)&&GO_HOME.test(choiceName(e))&&inView(e)))return true;
+      }
+    }
+    return false;
+  }
+  function obstacle(find) {
+    if(visibleMatch(CAPTCHA))return 'captcha';
+    if(visibleMatch(CONSENT))return 'consent';
+    const inPreview=OTHER+','+PREVIEW;
+    let content=[...document.querySelectorAll(CONTENT)].some(e=>!e.closest(inPreview)&&inView(e));
+    const dialogs=[...document.querySelectorAll(DIALOG)].filter(inView);
+    const video=find||!dialogs.length?null:active(document,'video');
+    let generic=false;
+    for(const el of dialogs) {
+      const modal=el.matches('[aria-modal="true"],[role="alertdialog"],dialog[open]');
+      if(!modal&&el.closest(inPreview))continue;
+      const text=((el.getAttribute('aria-label')||'')+' '+(el.innerText||'')).replace(/\s+/g,' ').slice(0,1800);
+      if(el.querySelector('input[type="password"],input[autocomplete="one-time-code"]')||
+         /로그인(해|하|이 필요)|sign in to|log in to/i.test(text))return 'login';
+      if(/captcha|verify you are human|로봇이 아|자동입력 방지|보안 확인/i.test(text))return 'captcha';
+      if(/동의|쿠키 설정|cookie(s)? (preference|setting|consent)|accept (all )?cookies|consent required/i.test(text))return 'consent';
+      if(/연령 제한|성인 (인증|콘텐츠)|시청자 주의|콘텐츠 경고|만 1[89]세|confirm your age|mature audience|age[- ]restric|content (warning|classification)/i.test(text))content=true;
+      if(modal){generic=true;continue;}
+      if(find)continue;
+      if(!video){generic=true;continue;}
+      if(!el.contains(video)&&coversMostSamples(video,el))generic=true;
+    }
+    if(!find&&ratingPrompt())return 'rating';
+    return content?'content':generic?'overlay':'';
+  }
+  // Twitch on mobile asks where to watch. Only the explicit, paired "web"
+  // choice on the requested Twitch page is allowed. Do not follow a deep link,
+  // submit a form, dismiss an unrelated modal or make an account choice.
+  const WEB=/^(?:계속\s*웹에서\s*사용(?:하기)?|웹에서\s*계속(?:\s*(?:사용|시청)(?:하기)?)?|브라우저에서\s*계속(?:하기)?|continue (?:watching )?(?:on (?:the )?web|in (?:the )?browser)|keep watching (?:on (?:the )?web|in (?:the )?browser)|stay (?:on (?:the )?web|in (?:the )?browser))$/i;
+  const APP=/^(?:앱에서\s*열기|앱으로\s*열기|open (?:in )?(?:the )?(?:twitch )?app)$/i;
+  const choiceName=e=>((e.innerText||'').trim()||e.getAttribute('aria-label')||'').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\s+/g,' ').trim();
+  const outside='aside,nav,.chat-room,#live-page-chat,[role="navigation"],[role="complementary"],[data-a-target*="chat" i],[contenteditable="true"],form,'+PREVIEW+','+INFO;
+  const chosen=new WeakSet();
+  let chosenPath='',picks=0,webStartUntil=0;
+  function webChoice() {
+    const controls='button,a,[role="button"],[role="link"],[tabindex="0"]';
+    const candidates=new Set(document.querySelectorAll(controls));
+    // Some mobile sheets use clickable rows around plain text.
+    const roots=document.querySelectorAll(DIALOG+',[data-a-target*="sheet" i],[data-test-selector*="sheet" i]');
+    for(const root of roots)for(const e of root.querySelectorAll('span,div,p,li')){
+      if(!e.closest(controls)&&!e.querySelector(controls))candidates.add(e);
+    }
+    const rows=[];
+    for(const e of candidates){
+      if(e.closest(outside))continue;
+      const name=choiceName(e);
+      if((WEB.test(name)||APP.test(name))&&inView(e))rows.push({e,name});
+    }
+    // A plain text span can bubble to its enclosing Twitch list item. The outer
+    // layout wrapper cannot deliver a click to its child. Buttons stand alone.
+    const unique=re=>rows.filter(row=>re.test(row.name)).map(row=>row.e)
+      .filter((e,i,all)=>!all.some(p=>p!==e&&e.contains(p)));
+    const web=unique(WEB);
+    if(web.length!==1)return false;
+    const button=web[0],apps=unique(APP);
+    if(!apps.length||button.closest('[disabled],[aria-disabled="true"],[download],[formaction],[target]'))return false;
+    let group=button.parentElement;
+    while(group&&!apps.some(e=>group.contains(e)))group=group.parentElement;
+    if(!group||apps.filter(e=>group.contains(e)).length!==1||group.matches('body,html,main,[role="main"]')||group.querySelector('input,textarea,select,video,iframe,form'))return false;
+    const text=(group.innerText||'').replace(/\s+/g,' ').trim();
+    if(text.length>260||/인증|동의|로그인|수락|연령|구독|성인|쿠키|captcha|sign in|log in|mature|confirm|consent|cookies?|subscribe/i.test(text))return false;
+    const anchor=button.closest('a[href]');
+    if(anchor){
+      const u=new URL(anchor.href,location.href);
+      if(u.origin!==location.origin||u.pathname!==location.pathname||u.search!==location.search||u.username||u.password)return false;
+    }
+    const r=button.getBoundingClientRect();
+    const front=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+    if(!front||!button.contains(front))return false;
+    if(chosenPath!==location.pathname){chosenPath=location.pathname;picks=0;}
+    if(chosen.has(button)||picks>=2)return false;
+    chosen.add(button);picks++;webStartUntil=performance.now()+15000;
+    button.click();
+    return true;
+  }
+  let obstruction;
+  function blockedBy(kind,find,channel,result,background) {
+    const time=performance.now();
+    const key=kind+'|'+(find?'directory':channel);
+    if(!obstruction||obstruction.key!==key)obstruction={key,since:time};
+    if(kind==='login')return result('login','Twitch에서 로그인해 주세요.');
+    if(kind==='captcha')return result('action','Twitch 보안 확인이 필요해요. 로그인 방법에서 Twitch 인증을 확인하세요.');
+    if(kind==='rating'){
+      // The same classification can affect every channel in the category.
+      // Keep this channel open for a manual decision. On timeout, 'action'
+      // returns a paired PC's lease instead of cycling through other streams.
+      const remaining=Math.ceil(((background?12000:40000)-(time-obstruction.since))/1000);
+      if(remaining>0)return result('loading','Twitch 등급 안내 · 시청하려면 ‘시청 시작’을 직접 누르세요. ('+remaining+'초)');
+      return result('action','Twitch 등급 확인 대기 · ‘계속’ 후 방송에서 ‘시청 시작’을 직접 누르세요.');
+    }
+    const message=kind==='consent'?'Twitch 쿠키 동의':kind==='content'?'방송 시청 제한':'재생 화면을 가리는 팝업';
+    // Initial rendering and transient player menus get multiple polls. A blocked
+    // channel can then be cooled down by the native host without losing its lease.
+    if(time-obstruction.since<8000)return result('loading',message+' · 잠시 후 다시 확인해요.');
+    if(find||kind==='consent')return result('action',message+' · Twitch에서 확인해 주세요.');
+    return result('error',message+' 때문에 다른 참여 방송을 찾고 있어요.');
+  }
+
+  function directory(category,slot) {
+    const channels = new Set();
+    const root = main();
+    for (const card of all(root, CARD)) {
+      // A nested preview may omit the surrounding card's category or status.
+      if (card.parentElement?.closest(CARD) || category===BASE && /\barena\b|아레나/i.test(card.innerText)) continue;
+      if (status(card, false)) continue;
+      const games=all(card,GAME_LINK);
+      if (games.some(a => !isGame(path(a),category))) continue;
+      const links = all(card, 'a[href]');
+      if (links.some(a => !official(a) || /^\/(?:[^/]+\/)?(?:videos?|clips?)(?:\/|$)/.test(path(a)))) continue;
+      const names = new Set(links.map(slug).filter(Boolean));
+      if (names.size !== 1) continue;
+      const [channel] = names;
+      const partner=slot&&partners.includes(channel);
+      if (slot===2&&!partner) continue;
+      if (!all(card,TAG).some(isDrops)&&!(partner&&games.length)) continue;
+      const thumb = all(card, 'img[src*="live_user_" i],img[srcset*="live_user_" i]').some(img =>
+        slug(img.closest('a[href]') || location) === channel &&
+        (img.currentSrc || img.src).toLowerCase().startsWith('https://static-cdn.jtvnw.net/previews-ttv/live_user_' + channel + '-'));
+      if (thumb || status(card, true)) channels.add(channel);
+    }
+    if (channels.size) {
+      const ordered=slot?[...partners.filter(c=>channels.has(c)),...[...channels].filter(c=>!partners.includes(c))]:[...channels];
+      return {state:'ready', channels:ordered, message:'드롭스 참여 방송을 찾았습니다.'};
+    }
+    const empty = first(root, '[data-a-target="no-results"],[data-test-selector="empty-state"],.tw-empty-state');
+    return {state:empty ? 'ready' : 'loading', channels:[], message:empty ? '표시된 참여 방송이 없습니다.' : '드롭스 참여 방송을 찾는 중입니다.'};
+  }
+
+  // The video must occupy a visible part of the viewport. Twitch controls can
+  // sit on top of it. A different panel covering the player is not playback.
+  // Mobile sometimes omits the player test selectors. Limit the fallback
+  // to a single large video near the top of the native-selected live channel.
+  let nativeChannel='';
+  function playerFrame(v){
+    const marked=v.closest(PLAYER);
+    if(marked)return marked;
+    if(!nativeChannel||path(location)!==nativeChannel||active(document,PLAYER)||
+       v.closest(OTHER+','+PREVIEW)||innerWidth>980)return null;
+    const r=v.getBoundingClientRect();
+    if(r.width<innerWidth*.55||r.height<80||r.top>innerHeight*.45||r.bottom<=0)return null;
+    const candidates=all(document,'video').filter(x=>!x.closest(PREVIEW)&&x.getBoundingClientRect().width>=innerWidth*.55);
+    if(candidates.length!==1||candidates[0]!==v)return null;
+    let frame=v;
+    for(let n=v.parentElement;n&&!n.matches('body,html');n=n.parentElement){
+      const b=n.getBoundingClientRect();
+      if(b.height>r.height+60||n.querySelector(OTHER+',form,article'))break;
+      if(b.height>=r.height-2)frame=n;
+    }
+    return frame;
+  }
+  function onScreen(video) {
+    const r = video.getBoundingClientRect();
+    const left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
+    const top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
+    if (right - left < 64 || bottom - top < 36) return false;
+    const frame=playerFrame(video)||video;
+    // On mobile the control layer is a sibling of the video, with its own
+    // full-sized click handler. Exclude chat, other players and actual walls.
+    return fronts(video).filter(node=>{
+      if(!node)return false;
+      if(frame.contains(node))return true;
+      const bar=node.closest('[data-a-target="player-controls"],[data-a-target="player-overlay-click-handler"]');
+      if(!bar||bar.closest(OTHER+','+PREVIEW)||!nativeChannel)return false;
+      const b=bar.getBoundingClientRect();
+      if(Math.abs(b.left-r.left)>6||Math.abs(b.top-r.top)>6||
+          Math.abs(b.width-r.width)>12||Math.abs(b.height-r.height)>12)return false;
+      for(let n=bar.parentElement;n&&!n.matches('main,body,html');n=n.parentElement){
+        const a=n.getBoundingClientRect();
+        if(a.height>r.height+40||a.width>r.width+40)return false;
+        if(n.contains(video))return true;
+      }
+      return false;
+    }).length>=3;
+  }
+
+  function mobileLiveHeader(channel){
+    // The mobile viewer count and elapsed time are in the header, not in
+    // video-player. An arbitrary timer elsewhere (notably chat) is not enough.
+    return all(document,'button[aria-label],[role=button][aria-label]').some(e=>{
+      if(e.closest(PREVIEW))return false;
+      const name=label(e).toLowerCase();
+      const owner=name.match(/^([a-z0-9_]+)\s+(?:채널 메타데이터 열기|open channel metadata)$/i)||
+        name.match(/^open (?:channel metadata for |channel information for )([a-z0-9_]+)$/i);
+      if(!owner||owner[1]!==channel)return false;
+      if(!first(e,'[aria-label="시청자 수"],[aria-label="viewers" i],[aria-label="viewer count" i]'))return false;
+      return /(?:^|\D)\d{1,3}:[0-5]\d:[0-5]\d(?:\D|$)/.test(e.innerText||'');
+    });
+  }
+
+  // Twitch may start its own video after a real viewer choice, or replace it
+  // between polls. Mute only media in the selected channel's main player.
+  // Capture media events (they don't bubble) without changing system volume.
+  let mutedPath='';
+  const muteCandidate=v=>{
+    if(!mutedPath||path(location)!==mutedPath||!v?.matches?.('video')||
+       v.closest(OTHER+','+PREVIEW+',.chat-room,[data-a-target*="chat" i]'))return;
+    if(!playerFrame(v)&&(active(document,PLAYER)||!v.closest('main,[role="main"]')||!active(document,INFO)))return;
+    if(!v.muted)v.muted=true;
+  };
+  const silence=e=>muteCandidate(e.target);
+  const mediaEvents=['loadstart','loadedmetadata','play','playing','volumechange'];
+  function channelAudio(enabled){
+    const next=enabled?path(location):'';
+    if(next!==mutedPath){
+      for(const name of mediaEvents){
+        if(next)document.addEventListener(name,silence,true);
+        else document.removeEventListener(name,silence,true);
+      }
+      mutedPath=next;
+    }
+    if(next)document.querySelectorAll('video').forEach(muteCandidate);
+  }
+
+  // Keep the single start attempt across Activity polls, including reinjection.
+  let session = {};
+  function playback(channel, start, result, background, category, fromDirectory, listed) {
+    if (channel !== session.channel || category !== session.category) session = {channel,category};
+    const root = main();
+    if (active(document, AD)) return result('ad', 'Twitch 광고가 끝날 때까지 기다립니다.');
+    if (active(root, OFFLINE)) return result('offline', '방송이 종료됐습니다.');
+    if (active(document, ERROR)) return result('error', 'Twitch 재생 오류가 표시됐습니다.');
+    const game = active(root, GAME_LINK);
+    const info = active(root, INFO) || game?.closest('section,header,[role="region"],.channel-info') || game?.parentElement;
+    const wait = () => result('loading', '생방송과 드롭스 표시를 확인하는 중입니다.');
+    // Drops.openChannel only accepts an eligible live candidate from directory()
+    // or the same candidate on reconnect. The host checks the exact URL before
+    // and after every poll. Mobile can collapse all category links and tags
+    // below the channel name. A title or chat message is never evidence.
+    const compact=fromDirectory===true&&start&&nativeChannel&&
+      (location.hostname==='m.twitch.tv'||innerWidth<=980)&&all(document,'video').some(v=>!v.closest(PREVIEW)&&playerFrame(v));
+    if (!info&&!compact) return wait();
+    const owners = all(info, 'a[href]').map(slug).filter(Boolean);
+    if (owners.length && (!owners.includes(channel)||listed&&owners.some(name=>name!==channel))) return wait();
+    if (info&&status(info, false)) return result('offline', '현재 오프라인입니다.');
+    const games = all(compact?root:info||root, GAME_LINK).filter(a => !a.closest(PREVIEW));
+    if (!games.length&&!compact) return wait();
+    if (games.some(a => !isGame(path(a),category))) return result('wrong', category===ARENA?'Escape from Tarkov: Arena 방송이 아닙니다.':'Escape from Tarkov 본편 방송이 아닙니다.');
+    const tags = all(compact?root:info||root, TAG).filter(tag => !tag.closest(PREVIEW));
+    // Never use a partner name alone as category proof, even on compact WebViews.
+    if (listed&&!tags.some(isDrops)&&!games.length) return wait();
+    if (!listed&&!tags.length&&!compact) return wait();
+    if (!listed&&tags.length&&!tags.some(isDrops)) return result('wrong', 'DropsEnabled 태그를 확인할 수 없습니다.');
+    const videos = all(document, 'video').filter(v => !v.closest(PREVIEW) && (playerFrame(v) || !compact&&root.contains(v)));
+    if (!videos.length) return wait();
+    if (videos.length !== 1 || !onScreen(videos[0])) return result('error', '방송 영상이 화면에 보이지 않아 다시 확인합니다.');
+    const video = videos[0];
+    if (video.error) return result('error', '영상을 재생할 수 없습니다.');
+    if (video.ended) return result('offline', '방송 영상이 끝났습니다.');
+    // An active native selection has live evidence even on compact players
+    // without an indicator. Still require a visible stream and advancing clock.
+    const clock=compact&&all(playerFrame(video),'span,time,[role="timer"]').some(el=>/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(label(el)));
+    const nativeLive=compact&&(!Number.isFinite(video.duration)||clock&&video.duration>=1e9||session.liveVideo===video||mobileLiveHeader(channel));
+    if (!(info&&status(info, true)) && !active(root, LIVE) && video.duration !== Infinity && !nativeLive)return wait();
+    if(compact&&!video.paused&&video.readyState>=2)session.liveVideo=video;
+    if (video.paused) {
+      session.position = undefined;
+      if (session.pending) return wait();
+      const fromChoice=chosenPath===location.pathname&&performance.now()<webStartUntil;
+      if (!start || session.started || (video.played.length&&!fromChoice)) {
+        if(fromChoice&&start)return result('error','웹에서 영상을 다시 확인합니다.');
+        return result(background ? 'paused' : 'action', '방송이 일시정지됐습니다. 재생 버튼을 눌러 주세요.');
+      }
+      if (!video.currentSrc && !video.srcObject && !video.src && !video.querySelector('source[src]')) return wait();
+      session.started = session.pending = true;
+      const current = session;
+      function blocked() {
+        current.pending = false;
+      }
+      try {
+        video.muted = true;
+        video.play().then(() => { current.pending = false; }, blocked);
+      } catch { blocked(); }
+      return result('loading', '음소거로 재생을 시작합니다.');
+    }
+    session.started = true;
+    if (video.readyState < 2 || !video.videoWidth || !Number.isFinite(video.currentTime)) return wait();
+    const position = video.currentTime;
+    const advanced = session.video === video && position > session.position;
+    if(advanced)webStartUntil=0;
+    session.video = video;
+    session.position = position;
+    return {...(advanced ? result('playing', category===ARENA?'타르코프 아레나 드롭스 방송 재생 중':'타르코프 드롭스 방송 재생 중') : result('loading', '영상 재생을 확인하는 중입니다.')), position,videoHeight:video.videoHeight};
+  }
+
+  window.pocketStream = (action,_target,fromDirectory=false) => {
+    const find = action === 'directory' || action === 'backgroundDirectory';
+    const background = action === 'background' || action === 'backgroundDirectory';
+    const channel = slug(location);
+    const result = (state, message) => find ? {state, channels:[], message} : {state, channel, message};
+    if (window !== top || !official(location) || (!background && document.visibilityState !== 'visible'))
+      return result('action', 'Twitch 화면을 열어 주세요.');
+    if (!document.body) return result('loading', 'Twitch를 여는 중입니다.');
+    if (path(location) === '/login' || present(LOGIN) ||
+        [...document.querySelectorAll('button,[role="button"],a[href*="/login"]')].some(el => /^(?:로그인|log in|sign in)$/i.test(label(el)) && shown(el)))
+      return result('login', 'Twitch에서 로그인해 주세요.');
+    const now=Date.now(),category=currentGame(now);
+    const slot=category===BASE?partnerSlot(now):0;
+    const listed=slot!==0&&partners.includes(channel);
+    if(!category)return result('action','현재 지원하는 타르코프 드롭스 기간이 아닙니다.');
+    const requested=find?path(location)===category:channel&&['watch','background','resume'].includes(action);
+    nativeChannel=fromDirectory===true&&!find&&requested?path(location):'';
+    channelAudio(!find&&requested);
+    if(!find&&channel&&slot===2&&!listed){
+      session.position=undefined;
+      return result('wrong','추가 보상 대상 방송인 HuntPremier 또는 BattlestateGames를 찾고 있어요.');
+    }
+    const block=obstacle(find);
+    if(requested&&(!block||block==='overlay')&&webChoice()){
+      obstruction=null;session.position=undefined;
+      return result('loading','Twitch 웹에서 방송을 여는 중이에요.');
+    }
+    if(block){
+      session.position=undefined;
+      return blockedBy(block,find,channel,result,background);
+    }
+    obstruction=null;
+    // Native checks fresh campaign or inventory evidence separately before opening a stream.
+    if(find && path(location)===category){
+      const listing=directory(category,slot);
+      // The channel opens in this WebView immediately after the directory.
+      // Set only the same origin-local preference as Twitch's 160p radio.
+      // Never reload a live channel or treat a preference as a playback sample.
+      if(listing.state==='ready' && listing.channels.length){
+        try{
+          const saved=JSON.parse(localStorage.getItem('video-quality')||'{}');
+          if(saved && typeof saved==='object' && !Array.isArray(saved) && saved.default!=='160p30'){
+            saved.default='160p30';
+            localStorage.setItem('video-quality',JSON.stringify(saved));
+          }
+        }catch{ /* Storage unavailable or unknown format. Use the player controls. */ }
+      }
+      return listing;
+    }
+    if (channel && (action === 'watch' || action === 'inspect' || action === 'background' || action === 'resume'))
+      return playback(channel, action !== 'inspect', result, background || action === 'resume', category, fromDirectory, listed);
+    return result('action', '타르코프 방송 또는 참여 방송 목록을 열어 주세요.');
+  };
+  window.pocketStream.playerFrame=playerFrame;
+})();
+
+;
+// Android WebView. Only a menu opened by this player transaction may be changed.
+// Do not use the chat gear, account preferences, or a menu opened by the viewer.
+(() => {
+  'use strict';
+  if(window.pocketQuality?.android)return;
+  const key=Symbol.for('nepr.android.quality');
+  const PLAYER='#channel-player,[data-a-target="video-player"],[data-test-selector="video-player__container"],.video-player,.video-player__container,.persistent-player';
+  const EXCLUDE='aside,nav,a,form,[disabled],:disabled,[inert],[hidden],[aria-hidden=true],[aria-disabled=true],#live-page-chat,.chat-room,[role=complementary],[data-a-target*="chat" i],[data-test-selector*="chat" i],[data-a-target*="recommend" i],[data-a-target^="preview-card"],[data-a-target="mini-player"],.video-player--mini';
+  const GEARS='[data-a-target="player-settings-button"],[data-test-selector="player-settings-button"]';
+  const ITEM='[data-a-target="player-settings-menu-item-quality"],[data-test-selector="player-settings-menu-item-quality"]';
+  const OPTION='[data-a-target="player-settings-submenu-quality-option"],[data-test-selector="player-settings-submenu-quality-option"]';
+  const BAR='[data-a-target="player-controls"],[data-test-selector="player-controls"]';
+  const SHOW=/^(?:(?:(?:동영상|비디오|영상)\s*)?플레이어\s*컨트롤\s*(?:표시|보기|보이기)|(?:show|display) (?:video )?player controls)$/i;
+  const LAYER='[data-a-target="player-overlay-click-handler"]';
+  const PANEL='[data-a-target="player-settings-menu"],[role="menu"],[role="dialog"],[aria-modal="true"]';
+  const BLOCK='[data-a-target*="captcha" i],iframe[src*="captcha" i],[data-a-target*="consent" i],[data-a-target="login-overlay"],[data-a-target="player-overlay-login"],[data-a-target="login-button"],input[type=password],input[autocomplete=one-time-code],[role=alertdialog],[data-a-target*="gate-overlay"],[data-a-target="player-overlay-mature"],[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"],[data-a-target="ad-countdown"],.ad-showing';
+  const CONTROL='button,[role=button],[role=menuitem],[role=radio],[role=menuitemradio],label,input[type=radio],[tabindex="0"]';
+  const Q=/^(?:(?:동영상|비디오|영상)\s*)?화질(?=\s|$|자동|\d|[:>›])|^(?:video )?quality(?=\s|$|auto|\d|[:>›])/i;
+  const GEAR=/^(?:(?:동영상|비디오|영상|플레이어|동영상 플레이어)\s*)?설정(?:\s*메뉴)?(?: 열기|\s*\(톱니바퀴\))?$|^(?:open )?(?:video )?(?:player )?settings(?: menu)?$/i;
+  const text=e=>(e||'').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\s+/g,' ').trim();
+  const caption=e=>text(e.getAttribute('aria-label'))||text(e.innerText)||text(e.getAttribute('title'));
+  const accessible=(e,fade=false)=>e&&!e.closest(EXCLUDE)&&e.getClientRects().length&&
+    getComputedStyle(e).visibility==='visible'&&(!e.checkVisibility||e.checkVisibility({checkOpacity:!fade,checkVisibilityCSS:true}));
+  const list=(scope,q,fade=false)=>[...scope.querySelectorAll(q)].filter(e=>accessible(e,fade));
+  const namedBy=e=>text((e.getAttribute('aria-labelledby')||'').split(/\s+/)
+    .map(s=>document.getElementById(s)?.textContent||'').join(' '));
+  const labels=e=>[caption(e),namedBy(e),text(e.title),text(e.querySelector('svg title')?.textContent),
+    text(e.querySelector('svg[aria-label]')?.getAttribute('aria-label'))].filter(Boolean);
+  const videoBox=(r,a)=>a.width>=64&&r.width>=a.width*.72&&r.height>=a.height*.6&&
+    Math.abs(r.left+r.width/2-a.left-a.width/2)<Math.max(20,a.width*.15)&&
+    Math.abs(r.top+r.height/2-a.top-a.height/2)<Math.max(26,a.height*.25)&&
+    r.width<=a.width+76&&r.height<=a.height+100;
+  // Some layouts mount a lone settings button in a sibling #channel-player
+  // synchronously when this video receives a mousemove. A pre-existing button
+  // in a different player never acquires ownership from its label or proximity.
+  const revealedGear=new WeakMap();
+  const localTo=(e,v,root)=>{
+    if(e.closest('[data-a-target="tw-tag"],[data-test-selector*="tag"],[data-a-target="stream-info"],#live-channel-stream-information,article,[contenteditable=true]'))return false;
+    const player=e.closest(PLAYER);
+    if(player&&player.contains(v))return true;
+    if(player&&player.querySelector('video'))return false;
+    const hint=revealedGear.get(v);
+    const revealed=hint&&hint.gear===e&&hint.portal===player&&player.childElementCount===1&&
+      e.parentElement===player&&hint.path===location.pathname&&performance.now()-hint.at<3000;
+    if(player&&!player.contains(v)&&!revealed&&!e.closest(BAR+','+LAYER)&&!player.querySelector(BAR+','+LAYER))return false;
+    if(root.contains(e)&&!root.matches('body,main,[role=main]'))return true;
+    // A separate control layer can be wider or taller than the letterboxed
+    // video. Check the button itself, not the dimensions of the entire bar.
+    const a=v.getBoundingClientRect(),b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+    if(a.width<64||b.width<1||b.height<1||x<a.left-12||x>a.right+12||y<a.top-28||y>a.bottom+28)return false;
+    if(revealed||e.closest(BAR+','+LAYER+','+GEARS))return true;
+    // A detached bottom toolbar can be the immediately following sibling
+    // of the video frame. Require it to overlay the full width of that frame.
+    const bar=e.parentElement,frame=bar?.previousElementSibling;
+    if(frame?.contains(v)&&root.matches(PLAYER)&&bar.childElementCount===1&&
+       getComputedStyle(bar).position==='absolute'&&!bar.querySelector('input,form,a,iframe,video')&&
+       videoBox(frame.getBoundingClientRect(),a)){
+      const band=bar.getBoundingClientRect();
+      if(Math.abs(band.left-a.left)<=2&&Math.abs(band.right-a.right)<=2&&
+         Math.abs(band.bottom-a.bottom)<=2&&band.height<=Math.min(60,a.height*.3)&&
+         b.top>=band.top-1&&b.bottom<=band.bottom+1)return true;
+    }
+    for(let n=e.parentElement;n&&!n.matches('main,body,html,[role=main]');n=n.parentElement){
+      if(n.contains(v))return videoBox(n.getBoundingClientRect(),a);
+      if(n.querySelector('video'))return false;
+      if(n.querySelector(LAYER+','+BAR)&&videoBox(n.getBoundingClientRect(),a))return true;
+    }
+    return false;
+  };
+  function gearOf(v,root){
+    const buttons=list(document,'button,[role=button],'+GEARS,true).filter(e=>{
+      if(!localTo(e,v,root))return false;
+      if(!e.matches('button,[role=button]')&&e.querySelector('button,[role=button]'))return false;
+      const names=labels(e);
+      if(names.some(s=>/채팅|계정|접근성|개인정보|chat|account|privacy|accessibility/i.test(s)))return false;
+      return !!e.closest(GEARS)||names.some(s=>GEAR.test(s));
+    });
+    // Several compact variants place a semantic wrapper around a native button.
+    const candidates=buttons.filter(e=>!buttons.some(b=>e!==b&&e.contains(b)&&
+        (b.tagName==='BUTTON'||e.tagName!=='BUTTON'))&&!(e.tagName!=='BUTTON'&&e.parentElement?.closest('button')));
+    const visible=candidates.filter(e=>accessible(e)&&!covered(e));
+    const pool=visible.length?visible:candidates.filter(e=>!covered(e));
+    if(pool.length!==1)return {why:pool.length?'multiple':candidates.length?'covered':'missing'};
+    const gear=pool[0];
+    return gear.getAttribute('aria-expanded')==='true'?{why:'inuse'}:{gear};
+  }
+  function revealControl(v,root,pattern){
+    // The accessible trigger can live in a zero-size wrapper, outside the
+    // control bar. Only consider a named trigger belonging to this one video.
+    const area=v.getBoundingClientRect();
+    const found=list(document,'button,[role=button]',true).filter(e=>{
+      if(!labels(e).some(s=>pattern.test(s))||e.closest('article,[contenteditable=true]'))return false;
+      if(localTo(e,v,root))return true;
+      let linked=false;
+      for(let n=e.parentElement;n&&!n.matches('body,html');n=n.parentElement){
+        if(n.contains(v))return linked&&n.querySelectorAll('video').length===1;
+        if(n.querySelector('video'))return false;
+        if((n.matches(LAYER+','+BAR)||n.querySelector(LAYER+','+BAR))&&
+             videoBox(n.getBoundingClientRect(),area))linked=true;
+      }
+      return false;
+    });
+    const triggers=found.filter(e=>!found.some(b=>b!==e&&e.contains(b)));
+    return triggers.length===1?triggers[0]:null;
+  }
+  function covered(el){
+    const b=el.getBoundingClientRect();
+    if(b.width<1||b.height<1)return true;
+    const x=b.left+b.width/2,y=b.top+b.height/2;
+    if(x<0||x>=innerWidth||y<0||y>=innerHeight)return false;
+    const top=document.elementFromPoint(x,y);
+    if(!top||el.contains(top)||top.contains(el))return false;
+    // In the compact desktop layout Twitch's noninteractive chat scroller
+    // can overlap the video. Address only the exact Twitch player control
+    // by DOM reference, never coordinates, chat content or an unknown cover.
+    if(top.closest('[data-a-target="chat-scroller"]')&&
+       !top.closest('button,a,form,[role=button],[role=dialog],[aria-modal=true],input,[contenteditable=true]')&&
+       !el.closest(EXCLUDE)&&
+       (el.matches(GEARS)&&el.closest(PLAYER)&&el.closest(BAR)||
+        (el.matches(ITEM+','+OPTION+',[role=menuitemradio],[role=radio]')||el.closest(OPTION))&&el.closest('[data-a-target="player-settings-menu"]')))return false;
+    // Transparent hit areas belonging to other actions must not be activated.
+    return !top.closest(LAYER)||!!top.closest('button,[role=button]');
+  }
+  // Scroll just the player's list. scrollIntoView() on the WebView can
+  // scroll the entire channel page and cause the video to be classified hidden.
+  function showOption(el,panel){
+    const target=el.closest('label,[role=radio],[role=menuitemradio]')||el;
+    for(let n=target.parentElement;n&&!n.matches('html,body,main,[role=main]')&&!n.querySelector('video');n=n.parentElement){
+      if(n.scrollHeight>n.clientHeight+1&&/(auto|scroll|overlay)/.test(getComputedStyle(n).overflowY)){
+        const r=target.getBoundingClientRect(),box=n.getBoundingClientRect();
+        if(r.bottom>box.bottom||r.top<box.top)n.scrollTop+=Math.round((r.top+r.bottom-box.top-box.bottom)/2);
+      }
+      if(n===panel)break;
+    }
+  }
+  const outer=els=>els.filter(e=>!els.some(a=>a!==e&&a.contains(e)));
+  const qualityItem=e=>e.matches(ITEM)||Q.test(caption(e))||Q.test(text(e.innerText));
+  const qualityHeader=e=>/^(?:(?:동영상|비디오|영상)\s*)?화질$|^(?:video )?quality$/i.test(caption(e));
+  const protectedPanel=e=>e.querySelector('input:not([type=radio]):not([type=checkbox]),form,iframe')||
+    /로그인|시청 시작|보안 확인|연령 확인|쿠키|동의|결제|계정|구독하기|captcha|start watching|log in|sign in|consent|cookie|account|payment|purchase/i.test((e.getAttribute('aria-label')||'')+' '+(e.innerText||''));
+  function parse(row){
+    if(row.querySelector('input:disabled,[aria-disabled=true]')||row.control?.disabled||row.control?.closest('[aria-disabled=true]'))return null;
+    const s=text(row.innerText)||caption(row)||text(row.querySelector('input')?.getAttribute('aria-label'));
+    // Auto, sound only, disabled choices, ads and unrelated numbers are not video resolutions.
+    const m=s.match(/^(\d{2,4})\s*p(?:\s*(\d{1,3})(?:\.\d+)?\s*(?:fps)?)?(?:\s*(?:\((?:source|원본|소스|original|원본 화질)\)|source|원본|소스))?(?:\s*(?:·|-)?\s*([\d.,]+)\s*([km])bps)?$/i);
+    if(!m||+m[1]<64||+m[1]>8192)return null;
+    return {el:row,px:+m[1],fps:Number(m[2]||30),rate:m[3]?Number(m[3].replace(',','.'))*(m[4].toLowerCase()==='m'?1000:1):Infinity};
+  }
+  function panelOf(element){
+    const panel=element.closest(PANEL+',[role=radiogroup],section,[data-a-target="player-settings-submenu-quality"]');
+    if(panel&&!panel.querySelector('video'))return panel;
+    for(let n=element.parentElement;n&&!n.matches('main,body,html')&&!n.querySelector('video');n=n.parentElement){
+      if(n.querySelectorAll(CONTROL+','+OPTION).length>=2&&
+        (list(n,'h1,h2,h3,[role=heading]').some(e=>qualityHeader(e)||GEAR.test(caption(e)))||
+         /화질|자막|자동|quality|auto|advanced|audio only/i.test(n.innerText)))return n;
+    }
+    return null;
+  }
+  function menuState(root){
+    const relevant=e=>!e.closest('[data-a-target="tw-tag"],[data-test-selector*="tag"],[data-a-target="stream-info"],#live-channel-stream-information,article,[contenteditable="true"]');
+    const belong=e=>{
+      if(e.matches(ITEM+','+OPTION)||e.closest(PLAYER+','+BAR))return true;
+      const panel=panelOf(e);
+      if(!panel||protectedPanel(panel))return false;
+      return panel.matches(PANEL+',[role=radiogroup]')||
+        list(panel,'h1,h2,h3,[role=heading]').some(h=>qualityHeader(h)||GEAR.test(caption(h)))||
+        /청각 장애인용 자막|고급|재생 속도|audio only|오디오 전용|advanced|playback speed/i.test(panel.innerText);
+    };
+    const items=outer(list(document,ITEM+','+CONTROL).filter(e=>relevant(e)&&qualityItem(e)&&belong(e)));
+    const parsed=list(document,OPTION+','+CONTROL).filter(relevant).map(parse).filter(r=>r&&belong(r.el));
+    // A tabindex wrapper or a disabled auto entry must not hide valid rows.
+    const rows=parsed.filter(r=>!parsed.some(other=>other!==r&&other.el.contains(r.el)&&other.px===r.px));
+    const phone=list(document,'[role=dialog]').find(d=>/동영상\s*&\s*오디오 옵션|video\s*(?:&|and)\s*audio options/i.test(d.innerText||''));
+    const seed=items[0]||rows[0]?.el;
+    const panel=phone||(seed&&panelOf(seed));
+    const ok=e=>panel?panel.contains(e):root.contains(e)||e.closest(BAR)||e.matches(ITEM+','+OPTION);
+    const options=rows.filter(r=>ok(r.el)).sort((a,b)=>a.px-b.px||a.rate-b.rate||a.fps-b.fps);
+    return {items:items.filter(ok),options,panel,phone};
+  }
+  function operate(op){
+    const skip={state:'skip'};
+    if(window!==top||!['https://www.twitch.tv','https://m.twitch.tv'].includes(location.origin)||
+       !/^\/[a-z0-9_]{1,25}\/?$/i.test(location.pathname))return skip;
+    const tx=document[key];
+    if(op==='close')delete document[key];
+    const fresh=op==='reveal'||op==='open';
+    const media=list(document,'video').filter(v=>!v.paused&&!v.ended);
+    // A modal mounted by Twitch may aria-hide the video behind it.
+    if(!fresh&&tx&&!media.length&&tx.v.isConnected&&!tx.v.paused&&!tx.v.ended&&tx.v.closest('[aria-hidden=true]'))media.push(tx.v);
+    if(media.length!==1||list(document,BLOCK).length)return skip;
+    const v=media[0],root=v.closest(PLAYER)||window.pocketStream?.playerFrame?.(v)||v.closest('main,[role=main]');
+    if(!root||!fresh&&(!tx||tx.v!==v||!tx.root.contains(v)||tx.path!==location.pathname||performance.now()-tx.at>15000))return skip;
+    const dialogs=list(document,'[role=dialog],dialog[open],[aria-modal=true]');
+    if(dialogs.some(d=>(d.closest(PLAYER+','+BAR)||d.matches('dialog[open],[aria-modal=true]')||
+      d.querySelector('input[type=password],form,iframe'))&&(protectedPanel(d)||fresh)))return skip;
+    const {items,options,panel,phone}=menuState(root);
+    if(panel&&protectedPanel(panel))return skip;
+    const open=!!(phone||items.length||options.length||list(document,'[data-a-target="player-settings-menu"]').length);
+    if(fresh){
+      if(open)return {state:'skip',why:'inuse'};
+      if(list(document,'button,[role=button]').some(e=>/^(?:시청 시작|start watching)$/i.test(caption(e))))return skip;
+      const {gear,why}=gearOf(v,root);
+      if(op==='reveal'){
+        const show=revealControl(v,root,SHOW);
+        if(show){
+          show.click();
+          return {state:'revealed',trigger:'button'};
+        }
+        if(gear&&accessible(gear))return {state:'revealed'};
+        // Mobile and compact Twitch can mount the pointer surface beside
+        // the video. Send movement only. Never simulate tapping pause/play.
+        const r=v.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height*.8;
+        const top=document.elementFromPoint(x,y);
+        const layer=top?.closest(LAYER);
+        const surface=layer&&accessible(layer,true)&&!layer.closest('button,[role=button]')&&
+          videoBox(layer.getBoundingClientRect(),r)?layer:top?.closest(PLAYER)?.contains(v)?top:v;
+        const point={bubbles:true,view:window,clientX:x,clientY:y,pointerType:'mouse',isPrimary:true};
+        revealedGear.delete(v);
+        const portal=document.querySelector('#channel-player:empty');
+        if(window.PointerEvent)for(const name of ['pointerover','pointerenter','pointermove'])surface.dispatchEvent(new PointerEvent(name,point));
+        for(const name of ['mouseover','mouseenter','mousemove'])surface.dispatchEvent(new MouseEvent(name,point));
+        if(portal?.isConnected&&portal.childElementCount===1&&portal.matches('#channel-player')&&
+           !portal.closest(EXCLUDE)&&document.querySelectorAll('#channel-player').length===1){
+          const gear=portal.firstElementChild;
+          if(gear.matches('button,[role=button]')&&GEAR.test(caption(gear))&&!gear.querySelector('video,input,iframe,a,form'))
+            revealedGear.set(v,{portal,gear,path:location.pathname,at:performance.now()});
+        }
+        return {state:'revealed',trigger:'movement'};
+      }
+      if(!gear)return {state:'skip',why};
+      document[key]={v,root,gear,path:location.pathname,phase:'open',at:performance.now()};
+      gear.click();return {state:'opened'};
+    }
+    if(dialogs.some(d=>!d.contains(panel)&&!panel?.contains(d)&&d.matches('[aria-modal=true],dialog[open]')))return skip;
+    if(op==='close'){
+      const own=tx.panel?.isConnected&&(!panel||tx.panel.contains(panel))?tx.panel:panel||tx.panel;
+      if(own?.isConnected&&accessible(own)&&!protectedPanel(own)){
+        const close=list(own,'button,[role=button]').filter(e=>/^(?:닫기|close)$/i.test(caption(e)));
+        if(close.length===1&&!covered(close[0])){close[0].click();return {state:'closed'};}
+        if(phone===own){
+          const dismiss=list(own,'button').find(e=>/^(?:대화 상자를 닫으려면 활성화하세요|activate to close (?:the )?dialog)$/i.test(caption(e)));
+          if(dismiss){dismiss.click();return {state:'closed'};}
+        }
+      }
+      if((open||tx.gear.getAttribute('aria-expanded')==='true'||tx.panel?.isConnected&&accessible(tx.panel))&&accessible(tx.gear,true)&&!covered(tx.gear))tx.gear.click();
+      return {state:'closed'};
+    }
+    if(op==='menu'&&tx.phase==='open'){
+      tx.panel=panel;
+      if(phone||options.length&&(!items.length||items.every(qualityHeader))){
+        if(options.length)showOption(options[0].el,panel);
+        tx.phase='menu';return {state:'menu'};
+      }
+      if(items.length!==1||covered(items[0]))return skip;
+      tx.phase='menu';items[0].click();return {state:'menu'};
+    }
+    if(op!=='select'||tx.phase!=='menu')return skip;
+    tx.phase='selected';
+    if(!options.length)return skip;
+    const {el,px}=options[0];
+    const label=el.matches('label')?el:el.querySelector('label');
+    const linked=label?.control;
+    // Twitch may put the input and its associated label next to one another.
+    // Require a local radio in the very same row, never an external target.
+    if(label?.htmlFor&&!linked)return skip;
+    if(linked&&(!linked.matches('input[type=radio]')||linked.disabled||
+       !el.contains(linked)&&!(label.parentElement===linked.parentElement&&panel?.contains(linked))))return skip;
+    const input=linked||el.querySelector('input[type=radio]');
+    if(input?.disabled||input?.closest('[aria-disabled=true]'))return skip;
+    showOption(el,panel);
+    if(covered(el))return skip;
+    if(!el.matches('[aria-checked=true],input:checked')&&!input?.checked&&!el.querySelector('[aria-checked=true]')){
+      (linked?label:input||el).click();
+    }
+    // The actual decoded video height, not this request, is shown in the app.
+    return {state:'requested',px};
+  }
+
+  // The installed host only tries the settings sequence three times. Continue
+  // at a lower rate on confirmed playback, never when the activity is idle.
+  // Keep private state in this page only. No diagnostic data leaves the device.
+  let live=null,chip=null,chipVideo=null;
+  const low=v=>v.videoHeight>0&&v.videoHeight<=160;
+  const onResize=()=>{if(chipVideo&&low(chipVideo))removeChip();};
+  const now=()=>performance.now();
+  const removeChip=()=>{
+    chipVideo?.removeEventListener('resize',onResize);chipVideo=null;
+    chip?.remove();chip=null;
+  };
+  function current(s){
+    return s&&live===s&&location.pathname===s.path&&s.v.isConnected&&!s.v.paused&&
+      !s.v.ended&&!s.v.error&&s.v.readyState>=2&&!document.hidden&&now()-s.seen<34000&&window===top;
+  }
+  function badge(s,reason){
+    removeChip();
+    if(!current(s)||low(s.v)||!reason||!document.body||list(document,BLOCK).length||
+       list(document,'[role=dialog],dialog[open],[aria-modal=true]').some(protectedPanel)||
+       list(document,'button,[role=button]').some(e=>/^(시청 시작|start watching)$/i.test(caption(e))))return;
+    const rect=s.v.getBoundingClientRect();
+    if(rect.width<140||rect.height<75||rect.bottom<=0||rect.top>innerHeight)return;
+    const b=document.createElement('button');
+    b.type='button'; b.setAttribute('aria-label','최저 화질 다시 시도');
+    b.dataset.neprRetry='1';
+    b.style.cssText='position:fixed;z-index:2147483600;left:9px;max-width:calc(100vw - 18px);padding:7px 10px;border-radius:8px;border:1px solid #70d8bb;background:#0b1b20f0;color:#bafbe9;font:600 12px/17px sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 5px #0007';
+    b.style.top=Math.max(6,rect.top+6)+'px';
+    b.textContent=reason+' · 다시 시도 ↻';
+    b.onclick=event=>{
+      event.preventDefault();event.stopPropagation();
+      if(event.isTrusted&&current(s)&&!s.busy&&!document[key])retry(s,true);
+    };
+    document.body.append(b);chip=b;
+    chipVideo=s.v;chipVideo.addEventListener('resize',onResize);
+  }
+  const failure={reveal:'화질 설정 대기',open:'설정 버튼 미확인',menu:'화질 항목 미확인',select:'해상도 목록 미확인'};
+  function step(op,manual=false){
+    // A new channel can already be decoding the requested low rendition.
+    // Suppress both the native menu attempt and the delayed fallback in that case.
+    if(op==='reveal'&&!manual&&current(live)&&low(live.v)){
+      removeChip();return {state:'low'};
+    }
+    let r;
+    try{r=operate(op);}catch{r={state:'skip'};}
+    const s=live;
+    if(!current(s))return r;
+    if(op==='reveal'){
+      removeChip();
+      s.attempt=now();s.runs++;s.trigger=r.trigger;
+      clearTimeout(s.watchdog);
+      s.watchdog=setTimeout(()=>{
+        if(current(s)&&s.done<s.attempt)badge(s,'화질 적용 대기');
+      },8000);
+    }
+    if(op!=='close'&&failure[op]&&r.state==='skip'){
+      s.done=now();
+      const start=s.attempt;
+      if(op==='open'&&r.why){
+        if(r.why!=='inuse')settle(s,start,r.why);
+      }else setTimeout(()=>{if(current(s)&&start===s.attempt)badge(s,failure[op]);},950);
+    }
+    if(op==='select'&&r.state==='requested'){
+      s.target=r.px;
+      s.done=now();
+      const start=s.attempt;
+      clearTimeout(s.check);
+      s.check=setTimeout(()=>{
+        if(!current(s)||start!==s.attempt)return;
+        const h=s.v.videoHeight;
+        if(h>0&&h>s.target)badge(s,s.target+'p 요청 · 현재 '+h+'p');
+        else if(h>0)removeChip();
+      },12000);
+    }
+    return r;
+  }
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const issues={
+    missing:'설정 버튼 미확인', covered:'설정 가려짐', multiple:'설정 버튼 여러 개',
+    collapsed:'컨트롤 숨김 · 영상 한 번 터치', slow:'컨트롤 표시 지연', inuse:'직접 연 메뉴 유지'
+  };
+  // The Android host stops a sequence after an unsuccessful "open". Finish
+  // that one attempt here if the bar is mounted late, without another tap.
+  async function afterOpen(s,start){
+    const owned=()=>current(s)&&s.attempt===start;
+    await delay(780);
+    if(!owned())return;
+    if(step('menu').state==='menu'){
+      await delay(820);
+      if(!owned())return;
+      step('select');
+      await delay(540);
+    }
+    if(owned())step('close');
+  }
+  async function settle(s,start,why){
+    const same=()=>current(s)&&s.attempt===start&&!s.busy&&!document[key];
+    const layered=s.trigger==='button'||!!document.querySelector(BAR+','+LAYER);
+    const began=now();
+    try{
+      for(const ms of layered?[140,250,410,630,780]:[150,260,420]){
+        await delay(ms);
+        if(!same()||now()-began>2500)return;
+        const answer=operate('open');
+        if(answer.state==='opened'){
+          removeChip();s.busy=true;
+          try{await afterOpen(s,start);}finally{s.busy=false;}
+          return;
+        }
+        why=answer.why;
+        if(!why||why==='inuse')return;
+        if(why==='missing'&&s.trigger==='movement'){
+          const root=s.v.closest(PLAYER)||window.pocketStream?.playerFrame?.(s.v)||s.v.closest('main,[role=main]');
+          const show=root&&revealControl(s.v,root,SHOW);
+          if(show){s.trigger='button';show.click();}
+        }
+      }
+      if(!same())return;
+      if(why==='missing'&&layered)why=s.trigger==='button'?'slow':'collapsed';
+      badge(s,issues[why]||issues.missing);
+    }catch{if(same())badge(s,'설정 확인 지연');}
+  }
+  // When Twitch only exposes mobile controls after a genuine viewer tap,
+  // let Twitch handle it and recheck the revealed bar. Don't send a play,
+  // pause, gate or ad click and never take over a manually opened menu.
+  document.addEventListener('pointerup',event=>{
+    const s=live,e=event.target;
+    if(!event.isTrusted||!chip||!current(s)||s.busy||document[key]||!(e instanceof Element)||
+       e.closest(EXCLUDE+',button,[role=button],input,label,[role=menu],[role=dialog]'))return;
+    const r=s.v.getBoundingClientRect();
+    if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom||
+       !(e===s.v||e.closest(LAYER)||e.closest(PLAYER)?.contains(s.v)))return;
+    const start=s.attempt;
+    setTimeout(()=>{
+      if(!current(s)||!chip||s.busy||document[key]||start!==s.attempt)return;
+      removeChip();
+      s.attempt=now();s.trigger='tap';
+      settle(s,s.attempt,'missing');
+    },140);
+  },true);
+  async function retry(s,manual=false){
+    if(!current(s)||s.busy||document[key])return;
+    s.busy=true;
+    s.next=now()+180000;
+    try{
+      if(step('reveal',manual).state!=='revealed')return;
+      await delay(650);
+      if(!current(s)||step('open').state!=='opened')return;
+      await afterOpen(s,s.attempt);
+    }finally{s.busy=false;}
+  }
+  function observe(result){
+    const existing=live;
+    const v=result?.state==='playing'&&list(document,'video').find(v=>!v.paused&&!v.ended);
+    if(!v||existing&&(!existing.v.isConnected||existing.v!==v||existing.path!==location.pathname)){
+      if(existing){
+        clearTimeout(existing.check);clearTimeout(existing.watchdog);clearTimeout(existing.fallback);
+        live=null;removeChip();
+      }
+      if(!v)return;
+    }
+    const s=live||(live={v,path:location.pathname,seen:now(),runs:0,done:-1,attempt:-1,next:0});
+    s.seen=now();
+    clearTimeout(s.fallback);
+    if(low(v)||s.target&&v.videoHeight>0&&v.videoHeight<=s.target){
+      clearTimeout(s.check);clearTimeout(s.watchdog);removeChip();return;
+    }
+    if(now()<s.next||s.busy)return;
+    const count=s.runs;
+    // Leave the normal, faster native callback in control when it arrives.
+    s.fallback=setTimeout(()=>{
+      if(!current(s)||count!==s.runs||now()<s.next||s.busy||!v.videoHeight||v.videoHeight<=s.target)return;
+      if(document[key]&&now()-document[key].at>15000)delete document[key];
+      retry(s);
+    },3500);
+  }
+  window.pocketQuality=op=>live?.busy?{state:'skip'}:step(op);
+  window.pocketQuality.observe=observe;
+  window.pocketQuality.android=true;
+})();
+
+;
+// APK 6/7 call the two-argument player and cannot orchestrate a settings menu.
+// Newer hosts handle selection natively. Keep one bounded attempt per interval,
+// even when the signed script is evaluated again on the same page.
+(() => {
+  'use strict';
+  const stream=window.pocketStream;
+  if(typeof stream!=='function'||stream.handlesLegacyQuality)return;
+  let next=0,tries=0,wanted=0,channel='';
+  const step=op=>{try{return window.pocketQuality(op)||{};}catch{return {};}};
+  const legacy=(action,target,native)=>{
+    const result=stream(action,target,native===true);
+    if(native===true){
+      // A settings failure must never interrupt live playback or affect claims.
+      try{window.pocketQuality?.observe(result);}catch{}
+      return result;
+    }
+    if(result.state!=='playing'||!['background','watch','resume'].includes(action))return result;
+    if(channel!==result.channel){channel=result.channel;tries=next=wanted=0;}
+    if(wanted&&result.videoHeight>0&&result.videoHeight<=wanted){tries=0;return result;}
+    if(performance.now()<next)return result;
+    next=performance.now()+(++tries<3?120000:7200000);
+    if(step('reveal').state==='revealed')setTimeout(()=>{
+      if(step('open').state!=='opened')return;
+      setTimeout(()=>{
+      if(step('menu').state!=='menu'){step('close');return;}
+      setTimeout(()=>{
+        const chosen=step('select');
+        if(chosen.state==='requested')wanted=chosen.px;
+        setTimeout(()=>step('close'),400);
+      },600);
+      },600);
+    },500);
+    return result;
+  };
+  legacy.playerFrame=stream.playerFrame;
+  legacy.handlesLegacyQuality=true;
+  window.pocketStream=legacy;
+})();
