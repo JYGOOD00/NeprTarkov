@@ -1,0 +1,345 @@
+'use strict'
+const view=$('viewport'),terrain=$('terrain'),chart=$('chart'),lens=$('lens'),mag=$('magnified')
+let region=ref.maps.find(m=>m.slug==='customs'),file='',manualFloor='',selectedExit=-1,exitsOpen=false,manualPin=null,zoom=1,px=0,py=0,mult=3,mw=1,mh=1,x0=0,y0=0
+const ok=p=>p&&Number.isFinite(p.u)&&Number.isFinite(p.v)&&p.u>=0&&p.u<=1&&p.v>=0&&p.v<=1
+const position=()=>online()&&ok(s.pos)&&region.slug===s.map?s.pos:null
+const exitType=cost=>cost==='PMC'?'pmc':cost==='SCAV'?'scav':cost==='공용'?'shared':''
+const exitIcon=(p,size)=>window.EFTIntel?.extract?.html(p.f,size)||''
+// The PC transmits a filtered list. Some locations share both a name and a
+// position across factions, and cost can contain a fee instead of a faction.
+const exitCache=new WeakMap()
+function exits(){
+ const synced=online()&&region.slug===s.map
+ const list=synced?s.exits||[]:region.exits
+ const cached=exitCache.get(list)
+ if(cached?.region===region&&cached.synced===synced)return cached.rows
+ const catalog=region.exits
+ const candidates=synced?['PMC','SCAV'].map(side=>catalog.filter(r=>r.cost===side||r.cost==='공용'))
+  .filter(order=>order.length===list.length&&order.every((entry,i)=>entry.name===list[i].name)):[catalog]
+ const rows=list.map((r,i)=>{
+  const matches=candidates.length?candidates.map(a=>a[i]):catalog.filter(a=>a.name===r.name)
+  const label=matches.length&&matches.every(a=>a.cost===matches[0].cost)?matches[0].cost:''
+  return {...r,f:exitType(label),cost:exitType(r.cost)?label:r.cost}
+ })
+ exitCache.set(list,{region,synced,rows})
+ return rows
+}
+const selected=(x,i)=>online()&&region.slug===s.map?x.selected:selectedExit===i
+const clip=(n,a,b)=>Math.min(b,Math.max(a,n))
+const project=p=>'left:'+(p.u*100)+'%;top:'+(p.v*100)+'%;'
+const facing=p=>Number.isFinite(p.angle)&&!p.stale
+const pointerStyle=p=>'transform:translate(-50%,-50%) rotate('+(facing(p)?p.angle:0)+'rad)'
+const place=(p,cls,tag='',more='')=>ok(p)?'<i class="'+cls+'" style="'+project(p)+more+'">'+tag+'</i>':''
+const mapPage=$('map')
+const sheet=$('mapSheet')
+let content=null
+function closeSheet(){
+ if(!content)return false
+ const {node,slot,hidden,exits,scroll}=content
+ content=null
+ if(sheet.open)sheet.close()
+ node.hidden=hidden;slot.replaceWith(node)
+ if(node.id==='brief'){exitsOpen=exits;refreshMap();node.scrollTop=scroll}
+ return true
+}
+function openSheet(id){
+ if(content?.node.id===id)return
+ closeSheet();menu(false);mobileIntel.dismiss()
+ mapPage.classList.remove('pinBrief')
+ const node=$(id),slot=document.createComment('map panel')
+ content={node,slot,hidden:node.hidden,exits:exitsOpen,scroll:node.scrollTop}
+ node.before(slot);$('mapSheetBody').replaceChildren(node);node.hidden=false
+ $('mapSheetTitle').textContent={prices:'시세 · 은신처',tasks:'퀘스트',brief:region.name+' 탈출구'}[id]
+ if(id==='brief'){exitsOpen=true;refreshMap();node.scrollTop=0}
+ sheet.showModal()
+}
+window.fullMapGo=k=>{
+ if(!expanded)return false
+ if(k==='prices'||k==='tasks'){openSheet(k);return true}
+ if(k==='map'&&content&&questUI.selected())mapPage.classList.add('pinBrief')
+ closeSheet()
+ if(k!=='map')expandMap(false)
+ return false
+}
+$('mapExits').onclick=()=>openSheet('brief')
+$('mapSheetClose').onclick=closeSheet
+sheet.addEventListener('cancel',ev=>{ev.preventDefault();closeSheet()})
+sheet.addEventListener('click',ev=>{
+ if(ev.target.closest('[data-exit]')){closeSheet();return}
+ if(ev.target!==sheet)return
+ const r=sheet.getBoundingClientRect()
+ if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)closeSheet()
+})
+let expanded=false,autoFill=false,previous=null,resizeCenter=null,lastWidth=0,lastHeight=0
+const cameraCenter=()=>({u:.5-px/mw,v:.5-py/mh})
+function menu(open){
+ $('mapMenu').setAttribute('aria-expanded',String(open))
+ $('mapScrim').hidden=!open
+ $('mapOptions').hidden=expanded&&!open
+ if(open){mobileIntel.dismiss();mapPage.classList.remove('pinBrief')}
+}
+function expandMap(enable){
+ if(enable===expanded)return
+ if(enable){
+  previous={slug:region.slug,center:cameraCenter(),zoom}
+  autoFill=zoom===1
+  resizeCenter=autoFill?(position()||manualPin||questUI.selectedPoint()||previous.center):previous.center
+ }else{
+  closeSheet()
+  autoFill=false
+  const same=previous.slug===region.slug
+  zoom=same?previous.zoom:1;resizeCenter=same?previous.center:{u:.5,v:.5}
+ }
+ touches.clear();tap=base=null
+ mobileIntel.dismiss();mapPage.classList.remove('pinBrief')
+ expanded=enable;mapPage.classList.toggle('expandedMap',enable)
+ $('mapFullscreenBar').hidden=!enable
+ $('mapQuick').hidden=!enable
+ for(const node of document.querySelectorAll('body>header,body>nav'))node.inert=enable
+ menu(false)
+ redraw()
+}
+$('mapExpand').onclick=()=>expandMap(true)
+$('mapRestore').onclick=()=>expandMap(false)
+$('mapScrim').onclick=()=>menu(false)
+$('mapMenu').onclick=()=>menu($('mapScrim').hidden)
+window.fullMapBack=()=>{
+ if(window.raidNav?.back())return true
+ if(!expanded)return false
+ if(closeSheet())return true
+ if(!$('mapScrim').hidden)menu(false)
+ else if(mobileIntel.dismiss())return true
+ else if(mapPage.classList.contains('pinBrief'))mapPage.classList.remove('pinBrief')
+ else {window.raidNav?.manual();expandMap(false)}
+ return true
+}
+new MutationObserver(()=>{if(mapPage.hidden&&expanded)expandMap(false)}).observe(mapPage,{attributes:true,attributeFilter:['hidden']})
+document.addEventListener('keydown',e=>{
+ if(expanded&&e.key==='Escape'&&!document.querySelector('dialog[open]')&&!e.defaultPrevented){
+  if(!window.EFTExtra?.dismiss())window.fullMapBack()
+  e.preventDefault()
+ }
+})
+view.addEventListener('click',e=>{
+ if(expanded&&e.target.closest('.qPin'))mapPage.classList.add('pinBrief')
+},true)
+function centerMarker(p){
+ if(!ok(p)||!mw||!mh)return
+ px=(.5-p.u)*mw;py=(.5-p.v)*mh;redraw()
+}
+function exitMarks(w,h){
+ const pins=[],used=[]
+ const list=exits()
+ if(!exitsOpen&&!list.some(selected))return ''
+ const controls=[view.querySelector('.tools'),$('legend'),$('position')].filter(e=>e&&e.offsetWidth)
+  .map(e=>[e.offsetLeft-17,e.offsetTop-13,e.offsetLeft+e.offsetWidth+13,e.offsetTop+e.offsetHeight+16])
+ // Give the active exit its precise anchor first. When two labels coincide,
+ // connect the displaced label to the true position without changing the POI.
+ list.forEach((p,i)=>{if(ok(p)&&(exitsOpen||selected(p,i)))pins.push({p,i,on:selected(p,i)})})
+ pins.sort((a,b)=>Number(b.on)-Number(a.on))
+ let lines='',marks=''
+ for(const {p,i,on} of pins){
+  const x=x0+p.u*mw,y=y0+p.v*mh
+  const icon=exitIcon(p,22)
+  let dx=0,dy=0
+  if(!on&&x>=0&&y>=0&&x<=w&&y<=h){
+   const room=(a,b)=>a>=12&&b>=15&&a<w-16&&b<h-12&&!used.some(q=>Math.abs(a-q[0])<24&&Math.abs(b-q[1])<24)
+     &&!controls.some(([l,t,r,d])=>a>=l&&a<=r&&b>=t&&b<=d)
+   if(!room(x,y)){
+    for(const [a,b] of [[0,-25],[0,25],[25,0],[-25,0],[-25,-25],[25,-25],[25,25],[-25,25],[0,-50],[0,50],[-50,0],[50,0],[-50,-25],[50,-25],[-50,25],[50,25],[-25,-50],[25,-50]]){
+     if(room(x+a,y+b)){dx=a;dy=b;break}
+    }
+   }
+  }
+  used.push([x+dx,y+dy])
+  if(dx||dy)lines+='<i class="extract-line" style="'+project(p)+'width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)"></i>'
+  marks+='<i class="mark exit-hit'+(on?' selected':'')+(icon?' extract-pin':'')+'" data-exit-pin="'+i+'" style="'+project(p)+'margin:'+dy+'px 0 0 '+dx+'px">'+(icon?icon+'<b>'+(i+1)+'</b>':i+1)+'</i>'
+ }
+ return lines+marks
+}
+function redraw(){
+ const w=view.clientWidth,h=view.clientHeight
+ if(!w||!h||!file||!terrain.naturalWidth||!terrain.complete){show('lens',false);return}
+ const fit=Math.min(w/terrain.naturalWidth,h/terrain.naturalHeight)
+ if(expanded&&(lastWidth!==w||lastHeight!==h)&&!resizeCenter)resizeCenter=cameraCenter()
+ lastWidth=w;lastHeight=h
+ const target=questUI.takeCenter(w,h,fit*terrain.naturalWidth,fit*terrain.naturalHeight,file)
+ if(target?.zoneZoom)zoom=target.zoneZoom
+ if(target)autoFill=false
+ if(expanded&&autoFill)zoom=clip(Math.max(w/(fit*terrain.naturalWidth),h/(fit*terrain.naturalHeight)),1,2.6)
+ mw=fit*terrain.naturalWidth*zoom;mh=fit*terrain.naturalHeight*zoom
+ const focus=target||resizeCenter
+ resizeCenter=null
+ if(focus){px=(.5-focus.u)*mw;py=(.5-focus.v)*mh}
+ px=clip(px,-mw/2,mw/2);py=clip(py,-mh/2,mh/2)
+ x0=(w-mw)/2+px;y0=(h-mh)/2+py
+ Object.assign(chart.style,{left:x0+'px',top:y0+'px',width:mw+'px',height:mh+'px'})
+ mobileIntel.paint('intelMap',x0,y0,mw,mh,w,h)
+ const p=position()
+ let marks=exitMarks(w,h)
+ marks+=questUI.pins(mw,mh,file)
+ if(manualPin)marks+=place(manualPin,'mark pin')
+ const chipVisible=!!document.querySelector('#rwChip:not([hidden])'), gap=chipVisible?120:66
+ const size=Math.round(Math.min(w*.38,h*.47,205,expanded?h-gap-65:h))
+ let visible=!!(p&&mult&&size>=70)
+ if(p){
+  const x=x0+p.u*mw,y=y0+p.v*mh,scope=size/mult
+  if(x<0||x>w||y<0||y>h)visible=false
+  if(visible){
+   let candidates=expanded?[[8,Math.max(60,Math.min(116,h-size-gap-2))],[w-size-60,Math.max(60,Math.min(116,h-size-gap-2))],[8,h-size-gap],[w-size-60,h-size-gap]]:[[8,Math.min(74,h-size-30)],[w-size-56,8],[8,h-size-(chipVisible?64:48)],[w-size-56,h-size-(chipVisible?64:48)]]
+   const focus=questUI.selectedPoint()
+   const score=([a,b])=>Math.min(Math.hypot(x-a-size/2,y-b-size/2),
+    focus?Math.hypot(x0+focus.u*mw-a-size/2,y0+focus.v*mh-b-size/2):Infinity)
+   const [a,b]=candidates.sort((a,b)=>score(b)-score(a))[0]
+   Object.assign(lens.style,{left:a+'px',top:b+'px',width:size+'px',height:size+'px'})
+   Object.assign(mag.style,{width:mw*mult+'px',height:mh*mult+'px',left:(size-4)/2-p.u*mw*mult+'px',top:(size-4)/2-p.v*mh*mult+'px'})
+   mobileIntel.paint('intelLens',(size-4)/2-p.u*mw*mult,(size-4)/2-p.v*mh*mult,mw*mult,mh*mult,size-4,size-4)
+   lens.classList.toggle('stale',!!p.stale)
+   const pointer=lens.querySelector('i')
+   pointer.className='pointer'+(facing(p)?' dir':'');pointer.style.cssText=pointerStyle(p)
+   lens.querySelector('b').textContent=(p.stale?'이전 ':'')+mult+'×'
+   marks+=place(p,'scopeRing','', 'width:'+scope+'px;height:'+scope+'px')
+  }
+  marks+=place(p,'pointer'+(facing(p)?' dir':'')+(p.stale?' stale':''),'',pointerStyle(p))
+ }
+ show('lens',visible)
+ html('markers',marks)
+ window.raidNav?.render()
+ $('legend').textContent=questUI.legend()||(manualPin?'수동 핀 · 다시 탭하면 삭제':!p?'탭으로 핀 지정 · 두 손가락으로 확대':p.stale?'이전 위치 · 새로 촬영하세요':'마지막 캡처 위치')
+}
+function fitAll(manual=false){
+ // A fresh PC location should keep the expanded camera and centre the player.
+ if(!manual)window.raidNav?.stopPreview()
+ if(expanded&&!manual&&online()&&ok(s.pos)){
+  if(region.slug===s.map){resizeCenter=s.pos;redraw()}
+  return
+ }
+ autoFill=false;resizeCenter=null;zoom=1;px=py=0;redraw()
+}
+function changeZoom(n,x=view.clientWidth/2,y=view.clientHeight/2){
+ autoFill=false
+ const next=clip(n,1,10),r=next/zoom
+ px=px*r+(x-view.clientWidth/2)*(1-r);py=py*r+(y-view.clientHeight/2)*(1-r)
+ zoom=next;redraw()
+}
+function step(){mult=mult===5?0:mult===0?2:mult+1;$('lensZoom').textContent=mult?'확대 '+mult+'×':'확대 끔';redraw()}
+$('lensZoom').onclick=lens.onclick=step
+$('fit').onclick=()=>fitAll(true);$('plus').onclick=()=>changeZoom(zoom*1.4);$('minus').onclick=()=>zoom<1.45?fitAll(true):changeZoom(zoom/1.4)
+const touches=new Map
+let base=null,tap=null,redrawFrame=0
+function points(){const [a,b]=[...touches.values()];if(!a)return null
+ return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)}:{x:a.x,y:a.y,d:0}}
+function posOf(ev){let r=view.getBoundingClientRect();return {x:ev.clientX-r.left,y:ev.clientY-r.top}}
+view.addEventListener('pointerdown',e=>{
+ if(e.target.closest('button'))return
+ if(expanded){mapPage.classList.remove('pinBrief');autoFill=false}
+ view.setPointerCapture(e.pointerId);touches.set(e.pointerId,posOf(e))
+ base=points();tap=touches.size===1?base:null
+ const exit=e.target.closest('[data-exit-pin]')
+ if(tap&&exit){
+  tap.idx=Number(exit.dataset.exitPin)
+  tap.poi=exits()[tap.idx]
+ }
+})
+view.addEventListener('pointermove',e=>{
+ if(!touches.has(e.pointerId))return
+ touches.set(e.pointerId,posOf(e))
+ const p=points()
+ if(tap&&Math.hypot(p.x-tap.x,p.y-tap.y)<5)return
+ tap=null
+ if(base.d&&p.d)changeZoom(zoom*p.d/base.d,base.x,base.y)
+ px+=p.x-base.x;py+=p.y-base.y;base=p
+ cancelAnimationFrame(redrawFrame);redrawFrame=requestAnimationFrame(redraw)
+})
+function end(e){
+ if(!touches.delete(e.pointerId))return
+ if(e.type==='pointerup'&&tap&&file){
+  if(tap.poi){
+   const {idx,poi}=tap,current=exits()[idx]
+   tap=null;base=points()
+   if(current&&current.name===poi.name&&current.u===poi.u&&current.v===poi.v){
+    mobileIntel.dismiss()
+    selectMapExit(idx)
+    if(exitsOpen)$('brief').querySelector('[data-exit="'+idx+'"]')?.scrollIntoView({block:'nearest'})
+   }
+   return
+  }
+  const point={u:(tap.x-x0)/mw,v:(tap.y-y0)/mh}
+  const remove=manualPin&&Math.hypot((point.u-manualPin.u)*mw,(point.v-manualPin.v)*mh)<22
+  const inspected=!remove&&mobileIntel.inspect(tap.x,tap.y)
+  if(!inspected&&ok(point)){mobileIntel.dismiss();manualPin=remove?null:point;redraw()}
+ }
+ tap=null;base=points()
+}
+view.addEventListener('pointerup',end);view.addEventListener('pointercancel',end)
+view.addEventListener('wheel',e=>{e.preventDefault();let p=posOf(e);changeZoom(zoom*(e.deltaY>0?.85:1.18),p.x,p.y)},{passive:false})
+$('maps').replaceChildren(...ref.maps.map(m=>new Option(m.name+(m.detail?' ('+m.detail+')':''),m.slug)))
+function pickRegion(m){
+ if(!m||m===region)return
+ if(expanded){autoFill=true;resizeCenter=online()&&s.map===m.slug&&ok(s.pos)?s.pos:null;mapPage.classList.remove('pinBrief')}
+ region=m;manualFloor='';selectedExit=-1;manualPin=null;zoom=1;px=py=0
+}
+$('maps').onchange=()=>{
+ window.raidNav?.stopPreview()
+ const slug=$('maps').value
+ questUI.reset()
+ if(online()){refreshMap();command('map',slug)}
+ else{pickRegion(ref.maps.find(m=>m.slug===slug));refreshMap()}
+}
+$('floor').onchange=()=>{manualFloor=$('floor').value;refreshMap()}
+terrain.onload=()=>{show('chart',true);$('mapMsg').textContent='';redraw()}
+terrain.onerror=()=>{show('chart',false);show('lens',false);$('mapMsg').textContent='지도 파일을 읽지 못했습니다.'}
+function refreshMap(){
+ window.mobileQuestHub?.sync()
+ window.raidNav?.syncRaid()
+ const preview=window.raidNav?.preview
+ if(!preview||preview===s.map||!online())questUI.mapUpdate()
+ else if(region.slug!==preview)pickRegion(ref.maps.find(m=>m.slug===preview))
+ $('maps').value=region.slug;$('place').textContent=region.name;$('subtitle').textContent=region.detail
+ let current=region.files.find(f=>online()&&region.slug===s.map&&f.file===s.layer)||region.files[0]
+ let picked=region.files.find(f=>manualFloor===f.file)||current
+ $('mapCaption').textContent=region.name+(picked?' · '+picked.title:'')
+ const source=picked?picked.file+'.svg':region.jpg
+ mobileIntel.select(region.slug,picked?.file,region.files[0]?.file)
+ show('floor',region.files.length>1)
+ const opts=JSON.stringify([region.slug,current?.file])
+ if($('floor').dataset.options!==opts&&current){
+  $('floor').replaceChildren(new Option('자동 · '+current.title,''),...region.files.map(f=>new Option(f.title,f.file)))
+  $('floor').dataset.options=opts
+ }
+ $('floor').value=manualFloor
+ if(source!==file){
+  show('chart',false);show('lens',false);file=source
+  html('markers','')
+  $('legend').textContent=''
+  if(file){terrain.src=mag.src='maps/'+file;$('mapMsg').textContent='지도 로딩 중'}
+  else $('mapMsg').textContent='이 지역은 지도 이미지가 없습니다.'
+ }
+ let p=position(),age=Math.max(0,Math.floor(p?.age||0))
+ $('position').textContent=p?(p.stale?'이전 위치':'내 위치')+' · '+(age>=60?Math.floor(age/60)+'분':age+'초')+' 전':!online()?'참고용 지도':!region.files.length?'좌표 미지원':'위치 미조회'
+ $('position').classList.toggle('fresh',!!p&&!p.stale)
+ if(p&&manualFloor&&manualFloor!==current?.file)$('position').textContent+=' · 수동 층'
+ $('questTab').textContent=questUI.tab()
+ if(exitsOpen){
+  html('brief',label('게임에서 O를 두 번 눌러 실제 탈출구를 확인하세요.')+exits().map((x,i)=>'<button class="line '+(selected(x,i)?'on':'')+'" data-exit="'+i+'">'+exitIcon(x,25)+'<b>'+(selected(x,i)?'✓ ':'')+(i+1)+'</b>'+esc(x.name)+label([window.raidNav?.exitDistance(x),x.cost||'게임 내 조건 확인'].filter(Boolean).join(' · '))+'</button>').join(''))
+ }else questUI.brief()
+ redraw()
+}
+function selectMapExit(i){
+ const entry=exits()[i]
+ if(!entry)return
+ if(online()&&s.map===region.slug)command('selectExit',String(i))
+ else selectedExit=selectedExit===i?-1:i
+ if(ok(entry))centerMarker(entry);else toast('이 출구는 정확한 지도 좌표가 없습니다.')
+ refreshMap()
+}
+$('brief').addEventListener('click',e=>{
+ const b=e.target.closest('button[data-exit]')
+ if(b)selectMapExit(+b.dataset.exit)
+})
+for(const id of ['questTab','exitTab'])$(id).onclick=()=>{
+ if(questUI.selected())questUI.reset()
+ exitsOpen=id==='exitTab';$('questTab').classList.toggle('on',!exitsOpen);$('exitTab').classList.toggle('on',exitsOpen)
+ $('brief').scrollTop=0;refreshMap()
+}
+new ResizeObserver(redraw).observe(view)
